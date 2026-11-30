@@ -30,15 +30,18 @@ Implemented:
 - Dry-run counts: would-create, would-update and would-skip against the current catalog, before
   anything is written.
 - Progress served by a polled status endpoint, and import history.
-
-Designed but not implemented yet (see `docs/architecture.md`):
-
 - Chunked apply in 1000-row batches, one transaction per batch, recorded in a batch ledger with a
   unique constraint so a batch is never applied twice.
-- Idempotent upserts by SKU using the per-row content hash the validation pass already computes.
-- Resume of paused, cancelled or crashed imports from the last committed batch, batch retries with
-  backoff, and a per-catalog lock so two imports never write the same catalog at once.
-- A per-import audit of created and changed products.
+- Idempotent upserts by SKU using the per-row content hash the validation pass already computes,
+  so re-importing an identical file changes nothing.
+- Resume of paused or cancelled imports from the last committed batch, batch retries with
+  exponential backoff, cancellation between batches, and a per-catalog lock so two imports never
+  write the same catalog at once.
+- A per-import audit of created and changed products, browsable on the import page and through
+  `GET /api/imports/{id}/changes`.
+
+Designed but not implemented yet (see `docs/architecture.md`): the janitor's crash-loop cap, which
+pauses an import whose job keeps getting reclaimed.
 
 Out of scope by design: Excel parsing, image downloading, exports, and multi-user permissions.
 
@@ -68,11 +71,11 @@ cp .env.example .env
 npx prisma migrate dev
 npm run seed      # default catalog
 npm run dev       # web
-npm run worker    # in a second terminal: runs validation jobs
+npm run worker    # in a second terminal: runs validation and apply jobs
 ```
 
 ## Status
 
-Upload, detection, mapping, validation, the dry run and the report work end to end. The apply
-engine (batches, ledger, resume, catalog lock, audit) is the remaining work. importline has no
-authentication and is meant for localhost or a trusted network.
+Upload, detection, mapping, validation, the dry run, the report and the apply engine (batches,
+ledger, resume, cancel, catalog lock, audit) work end to end. importline has no authentication and
+is meant for localhost or a trusted network.
