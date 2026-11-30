@@ -10,6 +10,7 @@ import {
   serverErrorResponse,
 } from "@/lib/errors";
 import { logError, logInfo } from "@/lib/logger";
+import { parsePagination } from "@/lib/request";
 import { detectFromSample } from "@/lib/csv/detect";
 import { toImportSummary } from "@/lib/import/serialize";
 import { MalformedUploadError, UploadTooLargeError, receiveUpload } from "@/lib/upload";
@@ -19,24 +20,6 @@ export const dynamic = "force-dynamic";
 
 const SOURCE_LABEL_MAX = 128;
 const FILENAME_MAX = 255;
-const PER_PAGE_DEFAULT = 50;
-const PER_PAGE_MAX = 200;
-
-function parsePagination(url: URL): { page: number; perPage: number } {
-  const page = Number(url.searchParams.get("page") ?? 1);
-  const perPage = Number(url.searchParams.get("per_page") ?? PER_PAGE_DEFAULT);
-  if (!Number.isInteger(page) || page < 1) {
-    throw new ApiError("validation_failed", "Invalid pagination parameters.", {
-      page: "page must be a positive integer.",
-    });
-  }
-  if (!Number.isInteger(perPage) || perPage < 1 || perPage > PER_PAGE_MAX) {
-    throw new ApiError("validation_failed", "Invalid pagination parameters.", {
-      per_page: `per_page must be between 1 and ${PER_PAGE_MAX}.`,
-    });
-  }
-  return { page, perPage };
-}
 
 export async function GET(request: Request) {
   try {

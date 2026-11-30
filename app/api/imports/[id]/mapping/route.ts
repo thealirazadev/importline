@@ -5,21 +5,23 @@ import { ApiError, dataResponse, errorResponse, serverErrorResponse } from "@/li
 import { headerSignature, validateMapping } from "@/lib/import/mapping";
 import { toImportDetail } from "@/lib/import/serialize";
 import { logError, logInfo } from "@/lib/logger";
+import { readJsonObject } from "@/lib/request";
 
 export const dynamic = "force-dynamic";
 
-interface MappingRequest {
-  mapping?: unknown;
-  delimiter?: string;
-  encoding?: string;
-  save_template?: string;
-  /** Accepted for older clients; `save_template` is the documented name. */
-  template_name?: string;
-}
+/** `template_name` is accepted for older clients; `save_template` is the documented name. */
+const MAPPING_REQUEST_FIELDS = [
+  "mapping",
+  "delimiter",
+  "encoding",
+  "save_template",
+  "template_name",
+] as const;
 
 const VALID_DELIMITERS = [",", ";", "\t", "|"];
 const VALID_ENCODINGS = ["utf-8", "utf-16le", "utf-16be", "windows-1252"];
 const MAX_TEMPLATE_NAME = 128;
+const INVALID = Symbol("invalid");
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -32,29 +34,22 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     const row = await prisma.import.findUnique({ where: { id: importId } });
     if (row === null) throw new ApiError("not_found", "That import does not exist.");
 
-    let payload: MappingRequest;
-    try {
-      payload = (await request.json()) as MappingRequest;
-    } catch {
-      throw new ApiError("validation_failed", "The request body is not valid JSON.");
-    }
+    const payload = await readJsonObject(request, MAPPING_REQUEST_FIELDS);
 
     const headers = JSON.parse(row.headerJson) as string[];
     const result = validateMapping(headers, payload.mapping);
     if (result.errors) throw new ApiError("validation_failed", "Invalid mapping", result.errors);
 
     const details: Record<string, string> = {};
-    if (payload.delimiter !== undefined && !VALID_DELIMITERS.includes(payload.delimiter)) {
-      details.delimiter = "must be one of , ; tab |";
+    const delimiter = readChoice(payload.delimiter, VALID_DELIMITERS);
+    if (delimiter === INVALID) details.delimiter = "must be one of , ; tab |";
+    const encoding = readChoice(payload.encoding, VALID_ENCODINGS);
+    if (encoding === INVALID) details.encoding = `must be one of ${VALID_ENCODINGS.join(", ")}`;
+    const templateName = readTemplateName(payload.save_template ?? payload.template_name);
+    if (templateName === INVALID) {
+      details.save_template = `a name of at most ${MAX_TEMPLATE_NAME} characters`;
     }
-    if (payload.encoding !== undefined && !VALID_ENCODINGS.includes(payload.encoding)) {
-      details.encoding = `must be one of ${VALID_ENCODINGS.join(", ")}`;
-    }
-    const templateName = (payload.save_template ?? payload.template_name)?.trim() || null;
-    if (templateName !== null && templateName.length > MAX_TEMPLATE_NAME) {
-      details.save_template = `at most ${MAX_TEMPLATE_NAME} characters`;
-    }
-    if (Object.keys(details).length) {
+    if (delimiter === INVALID || encoding === INVALID || templateName === INVALID) {
       throw new ApiError("validation_failed", "Invalid mapping request", details);
     }
 
@@ -66,8 +61,8 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
           where: { id: importId, state: { in: ["uploaded", "validated"] } },
           data: {
             mappingJson,
-            delimiter: payload.delimiter ?? row.delimiter,
-            encoding: payload.encoding ?? row.encoding,
+            delimiter: delimiter ?? row.delimiter,
+            encoding: encoding ?? row.encoding,
             state: "validating",
             startedAt: new Date(),
           },
@@ -100,4 +95,22 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     logError("api.failed", error, { route: "PUT /api/imports/[id]/mapping" });
     return serverErrorResponse();
   }
+}
+
+/** An optional choice: undefined when absent or null, INVALID for a non-string or unlisted value. */
+function readChoice(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined | typeof INVALID {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === "string" && allowed.includes(value) ? value : INVALID;
+}
+
+/** The optional template name, trimmed; null when absent or blank. */
+function readTemplateName(value: unknown): string | null | typeof INVALID {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return INVALID;
+  const name = value.trim();
+  if (name === "") return null;
+  return name.length > MAX_TEMPLATE_NAME || name.includes("\0") ? INVALID : name;
 }

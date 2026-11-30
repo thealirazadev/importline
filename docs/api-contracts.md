@@ -177,6 +177,8 @@ Rules: every key must be a header of this file; values are one of `sku`, `name`,
 columns); each target field mapped at most once; `sku`, `name`, and `price` must be mapped.
 `delimiter`/`encoding` are optional overrides re-checked against the allowed sets;
 `save_template` (optional, max 128) upserts a template by name for this header signature.
+An optional field sent as `null` counts as absent; any other non-string value, or a field not
+listed here, is a 400 `validation_failed` (unknown fields are listed in `details.unknown_fields`).
 
 Response `200`: the import detail shape, `state: "validating"`.
 Errors: 400 `validation_failed` with per-field `details`; 409 `state_conflict`.
