@@ -2,6 +2,7 @@ import type { Job } from "@prisma/client";
 import { dbReady, prisma } from "../lib/db";
 import { logError, logInfo } from "../lib/logger";
 import { runValidationJob } from "../lib/validate/job";
+import { runApplyJob } from "../lib/import/apply";
 import {
   HEARTBEAT_INTERVAL_MS,
   IDLE_POLL_INTERVAL_MS,
@@ -28,11 +29,20 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Dispatch a claimed job to its body. Apply jobs have no handler yet, so they fail loudly. */
-async function runJobBody(job: Job): Promise<void> {
+/**
+ * Dispatch a claimed job to its body. Returns a note for `jobs.last_error` when the work ended
+ * short of success without the job itself failing (jobs are transport; the import is truth).
+ */
+async function runJobBody(job: Job, workerId: string): Promise<string | undefined> {
   if (job.type === "validate") {
     await runValidationJob(job.importId);
-    return;
+    return undefined;
+  }
+  if (job.type === "apply") {
+    const outcome = await runApplyJob(job.importId, { workerId, jobId: job.id });
+    if (outcome.state === "paused") return outcome.error ?? outcome.reason;
+    if (outcome.state === "failed") return outcome.reason;
+    return undefined;
   }
   throw new Error(`no handler for job type "${job.type}"`);
 }
@@ -44,12 +54,12 @@ export async function runClaimedJob(job: Job, workerId: string): Promise<void> {
     });
   }, HEARTBEAT_INTERVAL_MS);
   try {
-    await runJobBody(job);
-    await finishJob(job.id, "done");
+    const note = await runJobBody(job, workerId);
+    await finishJob(job.id, "done", note, workerId);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     logError("job.failed", error, { job_id: job.id, import_id: job.importId });
-    await finishJob(job.id, "failed", message).catch((failure: unknown) => {
+    await finishJob(job.id, "failed", message, workerId).catch((failure: unknown) => {
       logError("job.failed", failure, { job_id: job.id });
     });
   } finally {
