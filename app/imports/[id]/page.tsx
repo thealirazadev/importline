@@ -15,6 +15,15 @@ interface Status {
   warning_rows: number;
   pause_reason: string | null;
   cancel_requested: boolean;
+  current_batch: number | null;
+  total_batches: number | null;
+}
+
+interface Change {
+  sku: string;
+  action: "create" | "update";
+  batch_number: number;
+  fields: Record<string, unknown>;
 }
 
 interface RowError {
@@ -26,6 +35,11 @@ interface RowError {
 }
 
 const ACTIVE = new Set(["validating", "applying"]);
+const PAUSE_REASONS: Record<string, string> = {
+  batch_failed: "A batch kept failing after its retries.",
+  catalog_locked: "Another import was applying to this catalog.",
+  job_crash_loop: "The worker crashed repeatedly while running this import.",
+};
 const POLL_MS = 2000;
 const PER_PAGE = 50;
 
@@ -38,6 +52,12 @@ export default function ImportDetailPage({ params }: { params: Promise<{ id: str
   const [page, setPage] = useState(1);
   const [severity, setSeverity] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [changes, setChanges] = useState<Change[]>([]);
+  const [changesTotal, setChangesTotal] = useState(0);
+  const [changesPage, setChangesPage] = useState(1);
+  const [pollKey, setPollKey] = useState(0);
 
   useEffect(() => {
     params.then((p) => setId(p.id));
@@ -64,7 +84,37 @@ export default function ImportDetailPage({ params }: { params: Promise<{ id: str
     };
     tick();
     return () => clearTimeout(timer);
-  }, [loadStatus]);
+  }, [loadStatus, pollKey]);
+
+  const runAction = async (action: "apply" | "cancel" | "resume") => {
+    if (id === null) return;
+    if (action === "cancel" && !window.confirm("Cancel this import?")) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const res = await fetch(`/api/imports/${id}/${action}`, { method: "POST" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setActionError(body?.error?.message ?? "That action failed.");
+      }
+      setPollKey((key) => key + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (id === null || status === null || ACTIVE.has(status.state)) return;
+    if (status.result.created + status.result.updated === 0) return;
+    const query = new URLSearchParams({ page: String(changesPage), per_page: String(PER_PAGE) });
+    fetch(`/api/imports/${id}/changes?${query}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("changes"))))
+      .then((body) => {
+        setChanges(body.data as Change[]);
+        setChangesTotal(body.meta?.total ?? 0);
+      })
+      .catch(() => setLoadError("The change audit could not be loaded."));
+  }, [id, status, changesPage]);
 
   useEffect(() => {
     if (id === null || status === null || ACTIVE.has(status.state)) return;
@@ -93,6 +143,15 @@ export default function ImportDetailPage({ params }: { params: Promise<{ id: str
       ? Math.min(100, Math.round((status.processed_rows / status.total_rows) * 100))
       : null;
   const pages = Math.max(1, Math.ceil(total / PER_PAGE));
+  const changePages = Math.max(1, Math.ceil(changesTotal / PER_PAGE));
+  const canApply = status.state === "validated";
+  const canCancel =
+    ["uploaded", "validated", "validating", "applying"].includes(status.state) &&
+    !status.cancel_requested;
+  // A cancelled import is resumable only if it had started applying; the API decides.
+  const canResume =
+    status.state === "paused" ||
+    (status.state === "cancelled" && status.result.created + status.result.updated > 0);
 
   return (
     <div className="space-y-6">
@@ -104,7 +163,70 @@ export default function ImportDetailPage({ params }: { params: Promise<{ id: str
           <h1 className="text-2xl font-semibold">Import {id}</h1>
           <StateBadge state={status.state} />
         </div>
+        <div className="flex flex-wrap items-center gap-3 pt-2">
+          {canApply && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => runAction("apply")}
+              className="rounded-card bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-60"
+            >
+              Apply
+            </button>
+          )}
+          {canResume && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => runAction("resume")}
+              className="rounded-card border border-border bg-surface px-3 py-1.5 disabled:opacity-60"
+            >
+              Resume
+            </button>
+          )}
+          {canCancel && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => runAction("cancel")}
+              className="rounded-card border border-border bg-surface px-3 py-1.5 text-danger disabled:opacity-60"
+            >
+              Cancel
+            </button>
+          )}
+          {status.cancel_requested && ACTIVE.has(status.state) && (
+            <span className="text-muted">Cancelling at the next batch boundary...</span>
+          )}
+        </div>
+        {actionError && (
+          <p role="alert" className="text-danger">
+            {actionError}
+          </p>
+        )}
       </div>
+
+      {status.state === "paused" && (
+        <section role="status" className="rounded-card border border-border bg-surface p-4">
+          <p className="font-medium">Paused</p>
+          <p>
+            {PAUSE_REASONS[status.pause_reason ?? ""] ?? "The import stopped before finishing."}
+          </p>
+          <p className="text-muted">Resume continues after the last committed batch.</p>
+        </section>
+      )}
+
+      {(status.state === "completed" ||
+        status.state === "paused" ||
+        (status.state === "cancelled" && status.result.created + status.result.updated > 0)) && (
+        <section className="rounded-card border border-border bg-surface p-4">
+          <h2 className="mb-2 font-semibold">Apply results</h2>
+          <dl className="grid grid-cols-3 gap-2">
+            <Stat label="Created" value={status.result.created} />
+            <Stat label="Updated" value={status.result.updated} />
+            <Stat label="Skipped" value={status.result.skipped} />
+          </dl>
+        </section>
+      )}
 
       {ACTIVE.has(status.state) && (
         <section aria-live="polite" className="rounded-card border border-border bg-surface p-4">
@@ -112,6 +234,10 @@ export default function ImportDetailPage({ params }: { params: Promise<{ id: str
             {status.state === "validating" ? "Validating rows" : "Applying changes"}:{" "}
             {status.processed_rows.toLocaleString()}
             {status.total_rows !== null && ` of ${status.total_rows.toLocaleString()}`}
+            {status.state === "applying" &&
+              status.current_batch !== null &&
+              status.total_batches !== null &&
+              ` (batch ${Math.min(status.current_batch, status.total_batches)} of ${status.total_batches})`}
           </p>
           {progress !== null && (
             <progress className="mt-2 w-full" value={progress} max={100} aria-label="Progress" />
@@ -217,6 +343,65 @@ export default function ImportDetailPage({ params }: { params: Promise<{ id: str
                 Page {page} of {pages}
               </span>
               <button disabled={page >= pages} onClick={() => setPage(page + 1)}>
+                Next
+              </button>
+            </nav>
+          )}
+        </section>
+      )}
+      {changes.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-semibold">Changes ({changesTotal.toLocaleString()})</h2>
+          <div className="overflow-x-auto rounded-card border border-border bg-surface">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-border text-[0.8125rem] font-medium text-muted">
+                  <th scope="col" className="px-3 py-2">
+                    SKU
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Action
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Batch
+                  </th>
+                  <th scope="col" className="px-3 py-2">
+                    Fields
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {changes.map((c, i) => (
+                  <tr key={`${c.sku}-${i}`} className="border-b border-border last:border-0">
+                    <td className="px-3 py-2 font-mono">{c.sku}</td>
+                    <td className="px-3 py-2">{c.action}</td>
+                    <td className="px-3 py-2">{c.batch_number}</td>
+                    <td className="px-3 py-2 font-mono text-[0.8125rem]">
+                      {Object.entries(c.fields)
+                        .map(([field, value]) =>
+                          Array.isArray(value)
+                            ? `${field}: ${String(value[0])} -> ${String(value[1])}`
+                            : `${field}: ${String(value)}`,
+                        )
+                        .join("; ")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {changePages > 1 && (
+            <nav aria-label="Change pages" className="flex items-center gap-3">
+              <button disabled={changesPage <= 1} onClick={() => setChangesPage(changesPage - 1)}>
+                Previous
+              </button>
+              <span>
+                Page {changesPage} of {changePages}
+              </span>
+              <button
+                disabled={changesPage >= changePages}
+                onClick={() => setChangesPage(changesPage + 1)}
+              >
                 Next
               </button>
             </nav>
