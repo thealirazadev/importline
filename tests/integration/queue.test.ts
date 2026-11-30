@@ -12,11 +12,13 @@ type Db = typeof import("@/lib/db");
 let queue: Queue;
 let db: Db;
 let importId = 0;
+let catalogId = 0;
 
 beforeAll(async () => {
   db = await import("@/lib/db");
   await db.dbReady;
   const catalog = await db.prisma.catalog.create({ data: { name: "default" } });
+  catalogId = catalog.id;
   const created = await db.prisma.import.create({
     data: {
       catalogId: catalog.id,
@@ -79,6 +81,84 @@ describe("job queue", () => {
     const again = await queue.claimNextJob("worker-b");
     expect(again?.id).toBe(job.id);
     await queue.finishJob(job.id, "done");
+  });
+
+  async function staleRunningJob(type: "validate" | "apply", state: string, attempts: number) {
+    const created = await db.prisma.import.create({
+      data: {
+        catalogId,
+        originalFilename: "loop.csv",
+        storedPath: path.join(dir, "uploads", "loop.csv"),
+        fileSizeBytes: 10,
+        fileSha256: "b".repeat(64),
+        delimiter: ",",
+        encoding: "utf-8",
+        headerJson: JSON.stringify(["sku"]),
+        state,
+        batchSize: 1000,
+      },
+    });
+    const job = await db.prisma.job.create({
+      data: {
+        type,
+        importId: created.id,
+        state: "running",
+        attempts,
+        lockedBy: "worker-dead",
+        runAfter: new Date(),
+        heartbeatAt: new Date(Date.now() - queue.STALE_JOB_MS - 1_000),
+      },
+    });
+    return { importId: created.id, jobId: job.id };
+  }
+
+  it("still requeues a job below the crash-loop cap", async () => {
+    const { jobId } = await staleRunningJob("apply", "applying", queue.MAX_JOB_RECLAIMS - 1);
+    expect(await queue.reclaimStaleJobs()).toBe(1);
+    const job = await db.prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+    expect([job.state, job.attempts]).toEqual(["queued", queue.MAX_JOB_RECLAIMS]);
+    await db.prisma.job.update({ where: { id: jobId }, data: { state: "done" } });
+  });
+
+  it("fails a crash-looping apply job and pauses its import with the lock released", async () => {
+    const { importId: loopId, jobId } = await staleRunningJob(
+      "apply",
+      "applying",
+      queue.MAX_JOB_RECLAIMS,
+    );
+    await db.prisma.catalogLock.create({
+      data: {
+        catalogId,
+        importId: loopId,
+        workerId: "worker-dead",
+        acquiredAt: new Date(),
+        heartbeatAt: new Date(),
+      },
+    });
+
+    expect(await queue.reclaimStaleJobs()).toBe(0);
+    const job = await db.prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.state).toBe("failed");
+    expect(job.lastError).toMatch(/^job_crash_loop/);
+    const row = await db.prisma.import.findUniqueOrThrow({ where: { id: loopId } });
+    expect([row.state, row.pauseReason]).toEqual(["paused", "job_crash_loop"]);
+    expect(await db.prisma.catalogLock.count({ where: { importId: loopId } })).toBe(0);
+
+    // Nothing is left for a worker to claim.
+    expect(await queue.claimNextJob("worker-c")).toBeNull();
+  });
+
+  it("fails a crash-looping validation and its import", async () => {
+    const { importId: loopId, jobId } = await staleRunningJob(
+      "validate",
+      "validating",
+      queue.MAX_JOB_RECLAIMS,
+    );
+    expect(await queue.reclaimStaleJobs()).toBe(0);
+    expect((await db.prisma.job.findUniqueOrThrow({ where: { id: jobId } })).state).toBe("failed");
+    const row = await db.prisma.import.findUniqueOrThrow({ where: { id: loopId } });
+    expect([row.state, row.pauseReason]).toEqual(["failed", "job_crash_loop"]);
+    expect(row.finishedAt).not.toBeNull();
   });
 
   it("sweeps orphan temp uploads older than a day and keeps fresh ones", async () => {

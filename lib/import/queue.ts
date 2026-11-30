@@ -17,6 +17,8 @@ export const IDLE_POLL_INTERVAL_MS = 5_000;
 export const HEARTBEAT_INTERVAL_MS = 10_000;
 export const STALE_JOB_MS = 60_000;
 export const ORPHAN_UPLOAD_MS = 24 * 60 * 60 * 1000;
+/** A job reclaimed this many times is failed instead of requeued (a crash loop). */
+export const MAX_JOB_RECLAIMS = 5;
 
 const LAST_ERROR_MAX = 512;
 
@@ -97,7 +99,58 @@ export async function finishJob(
   });
 }
 
-/** Janitor: a running job whose worker stopped heartbeating goes back on the queue. */
+/**
+ * Crash-loop cap: the job fails, and its import stops in a state an operator can act on. An apply
+ * pauses with `job_crash_loop` (resumable from the ledger, catalog lock released); a validation
+ * fails, because validation has no partial progress worth resuming. Returns false when another
+ * janitor got to the job first.
+ */
+async function failCrashLoopingJob(job: Job): Promise<boolean> {
+  const failed = await prisma.$transaction(async (tx) => {
+    const settled = await tx.job.updateMany({
+      where: { id: job.id, state: "running", heartbeatAt: job.heartbeatAt },
+      data: {
+        state: "failed",
+        lockedBy: null,
+        heartbeatAt: null,
+        lastError: `job_crash_loop: reclaimed ${job.attempts} times without finishing`,
+      },
+    });
+    if (settled.count === 0) return false;
+    if (job.type === "apply") {
+      await tx.import.updateMany({
+        where: { id: job.importId, state: "applying" },
+        data: { state: "paused", pauseReason: "job_crash_loop" },
+      });
+      await tx.catalogLock.deleteMany({ where: { importId: job.importId } });
+    } else {
+      await tx.import.updateMany({
+        where: { id: job.importId, state: "validating" },
+        data: { state: "failed", pauseReason: "job_crash_loop", finishedAt: new Date() },
+      });
+    }
+    return true;
+  });
+  if (failed) {
+    logError("job.failed", new Error("job_crash_loop"), {
+      job_id: job.id,
+      import_id: job.importId,
+      type: job.type,
+      attempts: job.attempts,
+    });
+    logInfo(job.type === "apply" ? "import.paused" : "import.failed", {
+      import_id: job.importId,
+      reason: "job_crash_loop",
+    });
+  }
+  return failed;
+}
+
+/**
+ * Janitor: a running job whose worker stopped heartbeating goes back on the queue, unless it has
+ * already been reclaimed MAX_JOB_RECLAIMS times; a job that keeps killing its worker is failed
+ * so it stops taking the worker down with it.
+ */
 export async function reclaimStaleJobs(now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - STALE_JOB_MS);
   const stale = await prisma.job.findMany({
@@ -106,6 +159,10 @@ export async function reclaimStaleJobs(now: Date = new Date()): Promise<number> 
   });
   let reclaimed = 0;
   for (const job of stale) {
+    if (job.attempts >= MAX_JOB_RECLAIMS) {
+      await failCrashLoopingJob(job);
+      continue;
+    }
     const updated = await prisma.job.updateMany({
       where: { id: job.id, state: "running", heartbeatAt: job.heartbeatAt },
       data: {
