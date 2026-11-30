@@ -10,7 +10,13 @@ const globalForPrisma = globalThis as unknown as {
   prismaReady?: Promise<void>;
 };
 
-export const prisma = globalForPrisma.prisma ?? new PrismaClient();
+/**
+ * The client gets its URL from the validated config rather than from the schema's
+ * env("DATABASE_URL"), so the documented default applies and the value Prisma connects to is the
+ * one lib/env checked. Relative file: URLs resolve against prisma/, exactly as for the CLI.
+ */
+export const prisma =
+  globalForPrisma.prisma ?? new PrismaClient({ datasourceUrl: env.DATABASE_URL });
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
