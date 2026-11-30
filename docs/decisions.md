@@ -19,6 +19,10 @@ job whose `run_after` has passed and claims it with a compare-and-set
 moves on to the next candidate. This gives exactly one winner without engine-specific SQL, so
 running several workers is safe. A running job heartbeats every 10 seconds, and a janitor in the
 poll loop returns any job whose heartbeat is older than 60 seconds to the queue with `attempts + 1`.
+A job that has already been reclaimed five times is a crash loop: instead of handing it to the next
+worker to crash on, the janitor fails it and stops its import with `pause_reason = job_crash_loop`
+(an apply pauses, resumable, with its catalog lock released; a validation fails), all in one
+transaction guarded on the stale heartbeat it read.
 The same janitor deletes `.part` files that aborted uploads left in the temp directory once they
 are a day old.
 
