@@ -204,6 +204,9 @@ or `started_at` is set). Fresh apply job, fresh retry budget, resumes after
 
 ### GET /api/imports/{id}/errors?severity=&code=&page=&per_page=
 
+`severity` is `error` or `warning` (anything else is a 400); `code` filters by a row report code.
+Entries are ordered by row number, then by the order they were recorded.
+
 Response `200`:
 ```json
 {
