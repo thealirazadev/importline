@@ -68,3 +68,41 @@ export function toHeaderMap(fieldMap: FieldMap | null): HeaderMap | null {
   }
   return headerMap;
 }
+
+const normalizeHeader = (header: string): string => header.normalize("NFC").trim();
+
+/**
+ * A saved template's mapping, ready to pre-fill this file's mapping in the `{ header: field }`
+ * form. Returns null when the stored JSON is unreadable or not an object, or when none of its
+ * entries apply here, so the caller can move on to the next candidate. Entries for unknown
+ * fields or headers this file lacks are dropped. Template headers are matched with the same
+ * NFC/trim normalization as the header signature and come back in this file's own spelling, so
+ * the pre-fill passes `validateMapping` even when the two files differ only in whitespace.
+ */
+export function templateMappingFor(
+  headers: readonly string[],
+  mappingJson: string,
+): HeaderMap | null {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(mappingJson);
+  } catch {
+    return null;
+  }
+  if (stored === null || typeof stored !== "object" || Array.isArray(stored)) return null;
+
+  const fileHeaders = new Map<string, string>();
+  for (const header of headers) {
+    const key = normalizeHeader(header);
+    if (!fileHeaders.has(key)) fileHeaders.set(key, header);
+  }
+
+  const headerMap: HeaderMap = {};
+  for (const [field, header] of Object.entries(stored as Record<string, unknown>)) {
+    if (!FIELD_SET.has(field) || typeof header !== "string") continue;
+    const fileHeader = fileHeaders.get(normalizeHeader(header));
+    if (fileHeader === undefined || headerMap[fileHeader] !== undefined) continue;
+    headerMap[fileHeader] = field;
+  }
+  return Object.keys(headerMap).length > 0 ? headerMap : null;
+}

@@ -103,4 +103,73 @@ describe("POST /api/imports", () => {
     expect(payload.error.code).toBe("validation_failed");
     expect(readdirSync(path.join(uploadsDir, "tmp"))).toEqual([]);
   });
+
+  describe("template pre-fill", () => {
+    const csv = Buffer.from("SKU,Title,Price EUR\nA-1,Anvil,9.99\n", "utf8");
+    const upload = () =>
+      route.POST(
+        request([
+          { name: "catalog_id", value: "1" },
+          { name: "file", filename: "supplier.csv", content: csv },
+        ]),
+      );
+    const signature = async () =>
+      (await import("@/lib/import/mapping")).headerSignature(["SKU", "Title", "Price EUR"]);
+
+    it("returns the most recently used template for the same headers", async () => {
+      const headerSignature = await signature();
+      await db.prisma.mappingTemplate.createMany({
+        data: [
+          {
+            name: "older",
+            headerSignature,
+            mappingJson: JSON.stringify({ sku: "SKU", name: "Title" }),
+            lastUsedAt: new Date("2026-01-01T00:00:00Z"),
+          },
+          {
+            name: "newer",
+            headerSignature,
+            mappingJson: JSON.stringify({ sku: "SKU", name: "Title", price: "Price EUR" }),
+            lastUsedAt: new Date("2026-06-01T00:00:00Z"),
+          },
+        ],
+      });
+
+      const response = await upload();
+      expect(response.status).toBe(201);
+      const payload = (await response.json()) as { data: { matched_template: unknown } };
+      expect(payload.data.matched_template).toMatchObject({
+        name: "newer",
+        mapping: { SKU: "sku", Title: "name", "Price EUR": "price" },
+      });
+    });
+
+    it("skips a template whose stored mapping is unreadable instead of failing", async () => {
+      await db.prisma.mappingTemplate.create({
+        data: {
+          name: "corrupt",
+          headerSignature: await signature(),
+          mappingJson: "{not json",
+          lastUsedAt: new Date("2026-11-01T00:00:00Z"),
+        },
+      });
+
+      const response = await upload();
+      expect(response.status).toBe(201);
+      const payload = (await response.json()) as { data: { matched_template: unknown } };
+      expect(payload.data.matched_template).toMatchObject({ name: "newer" });
+    });
+
+    it("answers 201 with no match when every candidate is unreadable", async () => {
+      await db.prisma.mappingTemplate.updateMany({
+        where: { name: { in: ["older", "newer"] } },
+        data: { mappingJson: "[]" },
+      });
+
+      const response = await upload();
+      expect(response.status).toBe(201);
+      const payload = (await response.json()) as { data: { matched_template: unknown } };
+      expect(payload.data.matched_template).toBeNull();
+    });
+  });
 });

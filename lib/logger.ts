@@ -4,6 +4,7 @@ export type LogEvent =
   | "import.uploaded"
   | "import.detected"
   | "mapping.saved"
+  | "template.skipped"
   | "validate.started"
   | "validate.completed"
   | "validate.failed"

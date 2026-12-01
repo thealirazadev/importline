@@ -13,7 +13,7 @@ import { logError, logInfo } from "@/lib/logger";
 import { detectFromSample } from "@/lib/csv/detect";
 import { toImportSummary } from "@/lib/import/serialize";
 import { MalformedUploadError, UploadTooLargeError, receiveUpload } from "@/lib/upload";
-import { type FieldMap, headerSignature, toHeaderMap } from "@/lib/import/mapping";
+import { type HeaderMap, headerSignature, templateMappingFor } from "@/lib/import/mapping";
 
 export const dynamic = "force-dynamic";
 
@@ -106,6 +106,37 @@ function parseSourceLabel(raw: string | undefined): string | null {
   return value;
 }
 
+const TEMPLATE_CANDIDATES_MAX = 20;
+
+type TemplateMatch = { id: number; name: string; mapping: HeaderMap };
+
+/**
+ * Pre-fill: the most recently used template saved for the same header signature
+ * (docs/architecture.md) whose stored mapping still applies. A template with an unreadable
+ * mapping is skipped rather than failing the upload, and a failed lookup only loses the
+ * suggestion: the import is already stored, so the upload must still answer 201.
+ */
+async function findTemplateMatch(
+  importId: number,
+  headers: readonly string[],
+): Promise<TemplateMatch | null> {
+  try {
+    const candidates = await prisma.mappingTemplate.findMany({
+      where: { headerSignature: headerSignature(headers) },
+      orderBy: [{ lastUsedAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+      take: TEMPLATE_CANDIDATES_MAX,
+    });
+    for (const template of candidates) {
+      const mapping = templateMappingFor(headers, template.mappingJson);
+      if (mapping !== null) return { id: template.id, name: template.name, mapping };
+      logInfo("template.skipped", { import_id: importId, template_id: template.id });
+    }
+  } catch (error) {
+    logError("api.failed", error, { route: "POST /api/imports", step: "template_match" });
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   const dataDir = env.IMPORTLINE_DATA_DIR;
   const tempDir = path.join(dataDir, "tmp");
@@ -183,16 +214,7 @@ export async function POST(request: Request) {
       headers: detection.headers.length,
     });
 
-    // Pre-fill: a template saved for the same header signature (docs/architecture.md).
-    const template = await prisma.mappingTemplate.findFirst({
-      where: { headerSignature: headerSignature(detection.headers) },
-      orderBy: { lastUsedAt: { sort: "desc", nulls: "last" } },
-    });
-    const matchedTemplate = template && {
-      id: template.id,
-      name: template.name,
-      mapping: toHeaderMap(JSON.parse(template.mappingJson) as FieldMap),
-    };
+    const matchedTemplate = await findTemplateMatch(stored.id, detection.headers);
 
     return dataResponse(
       {
