@@ -19,6 +19,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Link href="/imports" className="text-muted hover:text-text">
               Imports
             </Link>
+            <Link href="/products" className="text-muted hover:text-text">
+              Products
+            </Link>
           </div>
         </nav>
         <main className="mx-auto max-w-content px-6 py-6">{children}</main>

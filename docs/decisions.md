@@ -159,7 +159,10 @@ instead of engine-specific column types, so a PostgreSQL provider could be added
 reshaping tables; that would need its own migrations and CI coverage and has not been done. SQLite
 keeps a deployment to one process pair and one file; `lib/db.ts` turns on WAL and a 5-second busy timeout once per process so the web
 and worker processes can write to the same file. Those two pragmas are guarded by a `file:` URL
-check and are the only engine-specific SQL in the codebase.
+check and are the only engine-specific SQL in the codebase. The one other raw query is the product
+search: Prisma's `contains` compiles to `LIKE` without an `ESCAPE` clause on SQLite, so a search for
+`%` or `_` matched every product. `lib/products/list.ts` runs a parameterized
+`LIKE ... ESCAPE '!'` query (standard SQL) for the matching ids and loads the rows through Prisma.
 
 ## 13. Fail-fast configuration and server-only modules
 
