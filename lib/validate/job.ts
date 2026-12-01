@@ -1,25 +1,56 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { logInfo, logError } from "@/lib/logger";
 import { readRecords, csvOptionsFor, isBlankRecord } from "@/lib/csv/stream";
+import { verifyStoredFile } from "@/lib/import/file";
 import { validateAndNormalizeRow, type Mapping } from "./row";
 
-const ROW_LIMIT = 500_000;
+export const ROW_LIMIT = 500_000;
 const BATCH_SIZE = 500;
-const SKU_CHUNK_SIZE = 1000;
+// Existing SKUs are looked up 500 at a time: SQLite's default host-parameter cap is 999.
+const SKU_CHUNK_SIZE = 500;
+const REPLACEMENT_CHAR = "\uFFFD";
 
-export async function runValidationJob(importId: number): Promise<void> {
+/**
+ * Leaves `validating` only if the import is still there. Every exit of the job goes through
+ * this conditional update, so a validation run never overwrites a state someone else set.
+ */
+async function settle(
+  importId: number,
+  data: Omit<Prisma.ImportUpdateManyMutationInput, "state"> & { state: string },
+): Promise<boolean> {
+  const updated = await prisma.import.updateMany({
+    where: { id: importId, state: "validating" },
+    data,
+  });
+  return updated.count === 1;
+}
+
+export async function runValidationJob(
+  importId: number,
+  options: { rowLimit?: number } = {},
+): Promise<void> {
+  const rowLimit = options.rowLimit ?? ROW_LIMIT;
   const importRow = await prisma.import.findUnique({ where: { id: importId } });
   if (!importRow) {
     logError("validate.failed", new Error("Import not found"), { import_id: importId });
     return;
   }
+  if (importRow.state !== "validating") return; // cancelled or re-mapped before the job ran
 
   if (!importRow.mappingJson) {
-    await prisma.import.update({
-      where: { id: importId },
-      data: { state: "failed", pauseReason: "no_mapping" },
-    });
+    await settle(importId, { state: "failed", pauseReason: "no_mapping" });
     logError("validate.failed", new Error("No mapping"), { import_id: importId });
+    return;
+  }
+
+  // The stored upload is immutable; a missing or altered file fails the import cleanly.
+  const file = await verifyStoredFile(importRow.storedPath, importRow.fileSha256).catch(
+    () => "missing" as const,
+  );
+  if (file !== "ok") {
+    await settle(importId, { state: "failed", pauseReason: "file_missing" });
+    logError("validate.failed", new Error(`stored file ${file}`), { import_id: importId });
     return;
   }
 
@@ -27,8 +58,9 @@ export async function runValidationJob(importId: number): Promise<void> {
   const headers = JSON.parse(importRow.headerJson) as string[];
 
   try {
-    // Clear any prior validation rows
+    // Clear any prior validation rows and progress
     await prisma.importRowError.deleteMany({ where: { importId } });
+    await prisma.import.update({ where: { id: importId }, data: { processedRows: 0 } });
 
     let rowNumber = 0;
     let errorRows = 0;
@@ -46,34 +78,35 @@ export async function runValidationJob(importId: number): Promise<void> {
     const records = readRecords(importRow.storedPath, csvOptionsFor(importRow));
 
     for await (const record of records) {
-      if (rowNumber >= ROW_LIMIT) {
-        await prisma.import.update({
-          where: { id: importId },
-          data: { state: "failed", pauseReason: "row_limit_exceeded" },
-        });
-        logError("validate.failed", new Error("Row limit exceeded"), { import_id: importId });
-        return;
-      }
-
-      // Skip header and blank rows
+      // Skip header and blank rows; blank lines never count toward the row cap.
       if (record.rowNumber === 1 || isBlankRecord(record.cells)) {
         continue;
       }
 
       rowNumber++;
+      if (rowNumber > rowLimit) {
+        await settle(importId, { state: "failed", pauseReason: "row_limit_exceeded" });
+        logError("validate.failed", new Error("Row limit exceeded"), { import_id: importId });
+        return;
+      }
 
-      // Honor cancel at chunk boundaries (one read per BATCH_SIZE rows, not per row).
-      const check =
-        rowNumber % BATCH_SIZE === 0
-          ? await prisma.import.findUnique({ where: { id: importId } })
-          : null;
-      if (check?.cancelRequested) {
+      // At chunk boundaries: publish progress and honor cancel (one write and one read per
+      // BATCH_SIZE rows, not per row).
+      if (rowNumber % BATCH_SIZE === 0) {
         await prisma.import.update({
           where: { id: importId },
-          data: { state: "cancelled" },
+          data: { processedRows: rowNumber },
         });
-        logInfo("import.cancelled", { import_id: importId });
-        return;
+        const check = await prisma.import.findUnique({
+          where: { id: importId },
+          select: { state: true, cancelRequested: true },
+        });
+        if (check?.state !== "validating") return; // moved on without us
+        if (check.cancelRequested) {
+          await settle(importId, { state: "cancelled", finishedAt: new Date() });
+          logInfo("import.cancelled", { import_id: importId });
+          return;
+        }
       }
 
       // Convert cells array to object using headers
@@ -88,6 +121,21 @@ export async function runValidationJob(importId: number): Promise<void> {
         headers.length,
         record.cells.length,
       );
+
+      // Invalid byte sequences were decoded leniently to U+FFFD (docs/architecture.md).
+      let rowHasWarning = false;
+      const replacedAt = record.cells.findIndex((cell) => cell.includes(REPLACEMENT_CHAR));
+      if (replacedAt !== -1) {
+        rowHasWarning = true;
+        errors.push({
+          phase: "validate",
+          rowNumber: record.rowNumber,
+          columnName: headers[replacedAt] ?? null,
+          code: "encoding_replacement",
+          severity: "warning",
+          message: "The row contains bytes that are not valid in the file's encoding.",
+        });
+      }
 
       if (!validation.ok) {
         errorRows++;
@@ -107,7 +155,7 @@ export async function runValidationJob(importId: number): Promise<void> {
         // Check for duplicate SKU
         const prior = skuMap.get(normalized.sku);
         if (prior) {
-          warningRows++;
+          rowHasWarning = true;
           errors.push({
             phase: "validate",
             rowNumber: record.rowNumber,
@@ -119,6 +167,7 @@ export async function runValidationJob(importId: number): Promise<void> {
         }
         skuMap.set(normalized.sku, { hash: validation.hash, rowNumber: record.rowNumber });
       }
+      if (rowHasWarning) warningRows++;
 
       // Write errors in batches
       if (errors.length >= BATCH_SIZE) {
@@ -166,19 +215,18 @@ export async function runValidationJob(importId: number): Promise<void> {
       }
     }
 
-    // Transition to validated
-    await prisma.import.update({
-      where: { id: importId },
-      data: {
-        state: "validated",
-        totalRows: rowNumber,
-        errorRows,
-        warningRows,
-        wouldCreate,
-        wouldUpdate,
-        wouldSkip,
-      },
+    // Transition to validated, unless the import was cancelled or moved meanwhile.
+    const settled = await settle(importId, {
+      state: "validated",
+      totalRows: rowNumber,
+      processedRows: rowNumber,
+      errorRows,
+      warningRows,
+      wouldCreate,
+      wouldUpdate,
+      wouldSkip,
     });
+    if (!settled) return;
 
     logInfo("validate.completed", {
       import_id: importId,
@@ -189,10 +237,7 @@ export async function runValidationJob(importId: number): Promise<void> {
       would_skip: wouldSkip,
     });
   } catch (error) {
-    await prisma.import.update({
-      where: { id: importId },
-      data: { state: "failed", pauseReason: "validation_error" },
-    });
+    await settle(importId, { state: "failed", pauseReason: "validation_error" });
     logError("validate.failed", error, { import_id: importId });
   }
 }
