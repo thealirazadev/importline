@@ -8,6 +8,7 @@
     "start": "next start",
     "worker": "tsx --env-file-if-exists=.env worker/index.ts",
     "seed": "tsx --env-file-if-exists=.env prisma/seed.ts",
+    "prisma": "tsx --env-file-if-exists=.env scripts/prisma.ts",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
