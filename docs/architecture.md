@@ -1,8 +1,8 @@
 # Architecture - importline
 
 This document describes the full engine. Upload, detection, mapping, validation, the dry run, the
-report and the job queue are implemented; the apply path (batches, ledger, catalog lock, resume,
-audit) and the janitor's crash-loop cap are designed here but not implemented yet. See
+report, the job queue and the apply path (batches, ledger, catalog lock, resume, cancel, audit)
+are implemented; the janitor's crash-loop cap is designed here but not implemented yet. See
 docs/decisions.md for the reasoning behind what is built.
 
 ## App flow

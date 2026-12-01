@@ -40,6 +40,13 @@ Integration (`tests/integration`):
   through the worker job reports every documented code at its spreadsheet row; the CSV report has
   the documented columns; a second upload with the same headers is pre-filled from the saved
   template.
+- Apply: valid rows land in ledgered batches with the right record ranges and an audit entry per
+  created or changed product; an identical re-import skips every row; updates write only changed
+  mapped fields and keep stock when its cell is empty; a batch that keeps failing pauses the import
+  after backoff and resumes from the ledger exactly once; a committed batch cannot be applied
+  twice; a held catalog lock refuses the apply (409) or pauses the job, and a stale one is taken
+  over; cancel works before and during apply, and a cancelled apply resumes; a stored file that no
+  longer matches its hash fails the import.
 
 ## Exact commands
 

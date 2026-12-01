@@ -83,13 +83,19 @@ export async function heartbeatJob(jobId: number, workerId: string): Promise<boo
   return updated.count === 1;
 }
 
+/**
+ * Settles a job. With `workerId`, only the worker still holding the job can settle it, so a
+ * worker whose job was reclaimed meanwhile cannot overwrite the new holder's state.
+ */
 export async function finishJob(
   jobId: number,
   state: "done" | "failed",
   lastError?: string,
+  workerId?: string,
 ): Promise<void> {
   await prisma.job.updateMany({
-    where: { id: jobId },
+    where:
+      workerId === undefined ? { id: jobId } : { id: jobId, state: "running", lockedBy: workerId },
     data: {
       state,
       lastError: lastError === undefined ? null : lastError.slice(0, LAST_ERROR_MAX),

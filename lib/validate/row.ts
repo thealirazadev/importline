@@ -41,6 +41,18 @@ function preview(value: string): string {
   return trimmed.length > 40 ? `${trimmed.slice(0, 40)}...` : trimmed;
 }
 
+/** A parsed record keyed by header, the shape `validateAndNormalizeRow` reads. */
+export function toRawRow(
+  headers: readonly string[],
+  cells: readonly string[],
+): Record<string, string> {
+  const rawRow: Record<string, string> = {};
+  headers.forEach((header, index) => {
+    rawRow[header] = cells[index] || "";
+  });
+  return rawRow;
+}
+
 export type RowValidationResult =
   { ok: true; value: NormalizedRow; hash: string } | { ok: false; errors: RowValidationError[] };
 

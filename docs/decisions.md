@@ -1,10 +1,8 @@
 # Design decisions
 
 The engineering choices behind importline as it stands today: upload, detection, mapping,
-validation, the dry run, the report, and the job queue that runs them. Each section describes
-behavior the code implements. The batched apply, the batch ledger, resume and the catalog lock are
-designed in `docs/architecture.md` (the tables already exist in the schema) but are not implemented
-yet, so they are not described here.
+validation, the dry run, the report, the job queue that runs them, and the batched apply. Each
+section describes behavior the code implements.
 
 ## 1. A separate worker process on a database-backed queue
 
@@ -167,7 +165,45 @@ code. `lib/env.ts` and `lib/db.ts` throw if they are ever evaluated in a browser
 same protection as the `server-only` package without adding a dependency. The tsx entry points load
 `.env` with Node's `--env-file-if-exists` instead of dotenv.
 
-## 14. No authentication, by design
+## 14. Apply: a ledger row first, then the batch
+
+`lib/import/apply.ts` re-derives the valid rows from the stored file (re-hashed against
+`file_sha256` first, `file_missing` on any difference) and groups them in file order into batches
+of `imports.batch_size`. Each batch is one Prisma interactive transaction whose first statement
+inserts the `import_batches` ledger row; the unique `(import_id, batch_number)` makes a batch that
+already committed fail on that insert, before any product write, and the engine treats that as
+done rather than as an error. Products are then looked up in chunks of 500 SKUs, created or
+updated row by row in file order (so a SKU repeated inside a batch ends with its last
+occurrence), and audited in one `createMany`. The ledger counts and the `imports` counters are
+updated in the same transaction.
+
+Resume reads the highest ledger row, not the denormalized `last_committed_batch`, and skips every
+record up to its `last_row`; because validity is a pure function of the file, the mapping and the
+normalization rules, the remaining batches come out with the same boundaries. A failed batch is
+retried with `min(5 * 2^(n-1), 60)` seconds between attempts, up to `BATCH_MAX_ATTEMPTS`; then the
+import pauses with `batch_failed` and `failing_batch`. Cancellation and job ownership are checked
+between batches only, so a transaction is never interrupted, and a worker whose job was reclaimed
+stops without settling the job or releasing the lock that now belongs to someone else.
+
+On update only the mapped fields are written, and an empty stock cell keeps the stored stock. A
+row whose hash changed but whose written fields did not (an emptied stock cell, for example)
+stores the new hash and counts as a skip without an audit entry, so the audit only lists visible
+changes.
+
+The catalog lock is an INSERT on `catalog_locks`, whose primary key is the catalog id. A lock left
+by an earlier attempt of the same import is adopted; another import's lock is taken over only when
+its heartbeat is older than 120 seconds and that import has no running job, by a conditional
+delete of the exact row inspected. The lock heartbeats every 10 seconds while the apply runs and is
+released on every exit. The apply endpoint pre-checks the lock and answers 409 `catalog_locked`;
+the worker re-checks and pauses with `catalog_locked` rather than waiting.
+
+Every state change goes through `transitionImport` in `lib/import/status.ts`, a conditional
+`updateMany` on the expected state, and the transitions that start work enqueue their job in the
+same transaction, so a double click produces one job and one 409. Whether a cancelled import may
+resume is answered by the existence of an apply job, because `started_at` is also set when
+validation starts.
+
+## 15. No authentication, by design
 
 importline is a single-operator tool meant for localhost or a trusted network, and it ships without
 authentication. Adding it would touch every route, page and test for no user of that deployment
