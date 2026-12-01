@@ -1,23 +1,14 @@
 import { prisma } from "@/lib/db";
 import { ApiError, dataResponse, errorResponse, serverErrorResponse } from "@/lib/errors";
 import { logError } from "@/lib/logger";
+import { readJsonObject } from "@/lib/request";
 
 export const dynamic = "force-dynamic";
 
 const NAME_MAX = 128;
 
-function parseName(body: unknown): string {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    throw new ApiError("validation_failed", "Request body must be a JSON object.");
-  }
-  const keys = Object.keys(body as Record<string, unknown>);
-  const unknown = keys.filter((key) => key !== "name");
-  if (unknown.length > 0) {
-    throw new ApiError("validation_failed", "Unknown fields in request body.", {
-      unknown_fields: unknown,
-    });
-  }
-  const raw = (body as Record<string, unknown>).name;
+function parseName(body: Record<string, unknown>): string {
+  const raw = body.name;
   if (typeof raw !== "string") {
     throw new ApiError("validation_failed", "A catalog name is required.", {
       name: "Provide a name between 1 and 128 characters.",
@@ -58,13 +49,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      throw new ApiError("validation_failed", "Request body must be valid JSON.");
-    }
-    const name = parseName(body);
+    const name = parseName(await readJsonObject(request, ["name"]));
 
     const existing = await prisma.catalog.findUnique({ where: { name } });
     if (existing) {
