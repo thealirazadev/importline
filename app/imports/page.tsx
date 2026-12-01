@@ -17,12 +17,20 @@ export default async function ImportsPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Imports</h1>
-        <Link
-          href="/imports/new"
-          className="rounded-card bg-accent px-4 py-2 font-medium text-white"
-        >
-          New import
-        </Link>
+        <div className="flex items-center gap-3">
+          <Link
+            href="/templates"
+            className="rounded-card border border-border bg-surface px-4 py-2 font-medium"
+          >
+            Templates
+          </Link>
+          <Link
+            href="/imports/new"
+            className="rounded-card bg-accent px-4 py-2 font-medium text-white"
+          >
+            New import
+          </Link>
+        </div>
       </div>
 
       {imports.length === 0 ? (
