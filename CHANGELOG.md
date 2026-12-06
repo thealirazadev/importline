@@ -32,3 +32,5 @@
 - Mapping accepts the documented header shape, returns 409 on conflicts, and returns the detail response.
 - Validation jobs run instead of completing as no-ops.
 - Next.js and sharp were upgraded, along with vulnerable transitive packages.
+- Patched transitive packages in the Next.js and Prisma trees (postcss, effect, deepmerge-ts,
+  cross-spawn) through overrides, without changing either major version.
