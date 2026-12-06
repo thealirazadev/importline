@@ -34,8 +34,13 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Tests
+      - name: Unit tests
         run: npm run test:unit
+
+      # Each file gets its own temp SQLite database with the real migrations
+      # applied, so this needs no service container.
+      - name: Integration tests
+        run: npm run test:integration
 
       - name: Build
         run: npm run build

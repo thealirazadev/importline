@@ -83,10 +83,10 @@ npm run worker            # tsx worker/index.ts
 1. `npm run lint`
 2. `npm run typecheck`
 3. `npm run test:unit`
-4. `npm run build`
+4. `npm run test:integration`
+5. `npm run build`
 
-CI runs the unit suite only, so run `npm run test:integration` (or `npm test`) locally before
-opening a pull request.
+The integration suite needs no services: each file migrates its own temp SQLite database.
 
 ## Definition of "done" for a feature
 
