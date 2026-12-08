@@ -181,6 +181,7 @@ The 500k-row ceiling must never translate into 500k rows in memory:
 | Batch transaction fails | Exception in apply | Retry same batch, delay `min(5 * 2^(n-1), 60)` s, up to BATCH_MAX_ATTEMPTS; then `paused` with `failing_batch` + last error |
 | Worker crash mid-batch | Stale job heartbeat (> 60 s) | DB rolls the transaction back; janitor requeues; resume from ledger re-applies the batch exactly once |
 | Worker crash loop | 5 reclaims of one job | Job `failed`, import `paused`, reason `job_crash_loop` |
+| Unexpected error in a job body | Exception escapes the job | Job `failed`; an apply is `paused` (lock released), a validation `failed`, reason `job_failed` |
 | Two applies to one catalog | Lock row exists, fresh heartbeat | Second import `paused`, reason `catalog_locked`; resumable |
 | Stale lock (holder dead) | Heartbeat > 120 s, holder job not running | Takeover by conditional delete-then-insert |
 | Double-click apply / racing transitions | Conditional update returns 0 rows | 409 `state_conflict`; no second job enqueued |
@@ -301,7 +302,7 @@ imports (
   would_create int NULL,  would_update int NULL,  would_skip int NULL,      -- dry run
   created_count int DEFAULT 0,  updated_count int DEFAULT 0,  skipped_count int DEFAULT 0,
   batch_size int,  last_committed_batch int DEFAULT 0,  -- snapshot; denormalized in same tx as ledger
-  failing_batch int NULL,  pause_reason varchar(32) NULL,  -- batch_failed|catalog_locked|job_crash_loop
+  failing_batch int NULL,  pause_reason varchar(32) NULL,  -- batch_failed|catalog_locked|job_crash_loop|job_failed
   cancel_requested boolean DEFAULT false,  started_at datetime NULL,  finished_at datetime NULL
 )
 INDEX (catalog_id, created_at); INDEX (state)

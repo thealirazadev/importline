@@ -9,6 +9,7 @@ import {
   POLL_INTERVAL_MS,
   claimNextJob,
   createWorkerId,
+  failJob,
   finishJob,
   heartbeatJob,
   reclaimStaleJobs,
@@ -59,7 +60,8 @@ export async function runClaimedJob(job: Job, workerId: string): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     logError("job.failed", error, { job_id: job.id, import_id: job.importId });
-    await finishJob(job.id, "failed", message, workerId).catch((failure: unknown) => {
+    // Fails the job and stops its import, so the import is not left mid-state with no job.
+    await failJob(job, workerId, message).catch((failure: unknown) => {
       logError("job.failed", failure, { job_id: job.id });
     });
   } finally {

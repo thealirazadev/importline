@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, utimesSync, writeFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -159,6 +160,68 @@ describe("job queue", () => {
     const row = await db.prisma.import.findUniqueOrThrow({ where: { id: loopId } });
     expect([row.state, row.pauseReason]).toEqual(["failed", "job_crash_loop"]);
     expect(row.finishedAt).not.toBeNull();
+  });
+
+  /** A claimed job whose import has a stored file that verifies but a mapping that does not parse. */
+  async function claimedJobWithUnreadableMapping(type: "validate" | "apply", state: string) {
+    mkdirSync(path.join(dir, "uploads"), { recursive: true });
+    const content = "sku\nA-1\n";
+    const storedPath = path.join(dir, "uploads", `unreadable-${type}.csv`);
+    writeFileSync(storedPath, content);
+    const created = await db.prisma.import.create({
+      data: {
+        catalogId,
+        originalFilename: "unreadable.csv",
+        storedPath,
+        fileSizeBytes: content.length,
+        fileSha256: createHash("sha256").update(content).digest("hex"),
+        delimiter: ",",
+        encoding: "utf-8",
+        headerJson: JSON.stringify(["sku"]),
+        mappingJson: "{not json",
+        state,
+        batchSize: 1000,
+      },
+    });
+    const job = await queue.enqueueJob({ type, importId: created.id });
+    const claimed = await queue.claimNextJob("worker-a");
+    expect(claimed?.id).toBe(job.id);
+    return { importId: created.id, job: claimed! };
+  }
+
+  it("fails a validation whose job body throws instead of leaving it validating", async () => {
+    const worker = await import("@/worker/index");
+    const { importId: id, job } = await claimedJobWithUnreadableMapping("validate", "validating");
+
+    await worker.runClaimedJob(job, "worker-a");
+
+    const settled = await db.prisma.job.findUniqueOrThrow({ where: { id: job.id } });
+    expect(settled.state).toBe("failed");
+    expect(settled.lastError).toMatch(/JSON/);
+    const row = await db.prisma.import.findUniqueOrThrow({ where: { id } });
+    expect([row.state, row.pauseReason]).toEqual(["failed", "job_failed"]);
+    expect(row.finishedAt).not.toBeNull();
+  });
+
+  it("pauses an apply whose job body throws instead of leaving it applying", async () => {
+    const worker = await import("@/worker/index");
+    const { importId: id, job } = await claimedJobWithUnreadableMapping("apply", "applying");
+
+    await worker.runClaimedJob(job, "worker-a");
+
+    expect((await db.prisma.job.findUniqueOrThrow({ where: { id: job.id } })).state).toBe("failed");
+    const row = await db.prisma.import.findUniqueOrThrow({ where: { id } });
+    expect([row.state, row.pauseReason]).toEqual(["paused", "job_failed"]);
+  });
+
+  it("leaves a thrown job alone once another worker holds it", async () => {
+    const { importId: id, job } = await claimedJobWithUnreadableMapping("validate", "validating");
+    expect(await queue.failJob(job, "worker-b", "boom")).toBe(false);
+    expect((await db.prisma.job.findUniqueOrThrow({ where: { id: job.id } })).state).toBe(
+      "running",
+    );
+    expect((await db.prisma.import.findUniqueOrThrow({ where: { id } })).state).toBe("validating");
+    await queue.finishJob(job.id, "done");
   });
 
   it("sweeps orphan temp uploads older than a day and keeps fresh ones", async () => {

@@ -39,6 +39,7 @@ const PAUSE_REASONS: Record<string, string> = {
   batch_failed: "A batch kept failing after its retries.",
   catalog_locked: "Another import was applying to this catalog.",
   job_crash_loop: "The worker crashed repeatedly while running this import.",
+  job_failed: "The worker hit an unexpected error while running this import.",
 };
 const POLL_MS = 2000;
 const PER_PAGE = 50;

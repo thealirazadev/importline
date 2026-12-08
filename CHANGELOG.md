@@ -24,6 +24,8 @@
 
 ### Fixed
 
+- An unexpected error inside a validation or apply job no longer leaves the import stuck in
+  `validating` or `applying`: the validation fails and the apply pauses, with reason `job_failed`.
 - A non-SQLite `DATABASE_URL` is rejected at startup with a clear message, and the docs no longer
   claim PostgreSQL support; the Prisma schema pins the sqlite provider.
 - Formula-like values are neutralized before quoting in the CSV report, which streams.

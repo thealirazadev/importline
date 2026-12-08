@@ -106,11 +106,57 @@ export async function finishJob(
 }
 
 /**
- * Crash-loop cap: the job fails, and its import stops in a state an operator can act on. An apply
- * pauses with `job_crash_loop` (resumable from the ledger, catalog lock released); a validation
- * fails, because validation has no partial progress worth resuming. Returns false when another
- * janitor got to the job first.
+ * Stops the import of a job that will not run again, in a state an operator can act on. An apply
+ * pauses (resumable from the ledger, catalog lock released); a validation fails, because
+ * validation has no partial progress worth resuming. Imports that already left the job's state
+ * are left alone.
  */
+async function stopImportOfDeadJob(
+  tx: Prisma.TransactionClient,
+  job: Job,
+  reason: string,
+): Promise<void> {
+  if (job.type === "apply") {
+    await tx.import.updateMany({
+      where: { id: job.importId, state: "applying" },
+      data: { state: "paused", pauseReason: reason },
+    });
+    await tx.catalogLock.deleteMany({ where: { importId: job.importId } });
+  } else {
+    await tx.import.updateMany({
+      where: { id: job.importId, state: "validating" },
+      data: { state: "failed", pauseReason: reason, finishedAt: new Date() },
+    });
+  }
+}
+
+function logImportStopped(job: Job, reason: string): void {
+  logInfo(job.type === "apply" ? "import.paused" : "import.failed", {
+    import_id: job.importId,
+    reason,
+  });
+}
+
+/**
+ * A job body threw: the job fails, and its import stops with `job_failed` instead of staying in
+ * `validating` or `applying` with no live job to move it on. Only the worker still holding the
+ * job settles it; returns false when the job was no longer ours.
+ */
+export async function failJob(job: Job, workerId: string, message: string): Promise<boolean> {
+  const failed = await prisma.$transaction(async (tx) => {
+    const settled = await tx.job.updateMany({
+      where: { id: job.id, state: "running", lockedBy: workerId },
+      data: { state: "failed", lastError: message.slice(0, LAST_ERROR_MAX) },
+    });
+    if (settled.count === 0) return false;
+    await stopImportOfDeadJob(tx, job, "job_failed");
+    return true;
+  });
+  if (failed) logImportStopped(job, "job_failed");
+  return failed;
+}
+
+/** Crash-loop cap: the job fails and its import stops with `job_crash_loop`. */
 async function failCrashLoopingJob(job: Job): Promise<boolean> {
   const failed = await prisma.$transaction(async (tx) => {
     const settled = await tx.job.updateMany({
@@ -123,18 +169,7 @@ async function failCrashLoopingJob(job: Job): Promise<boolean> {
       },
     });
     if (settled.count === 0) return false;
-    if (job.type === "apply") {
-      await tx.import.updateMany({
-        where: { id: job.importId, state: "applying" },
-        data: { state: "paused", pauseReason: "job_crash_loop" },
-      });
-      await tx.catalogLock.deleteMany({ where: { importId: job.importId } });
-    } else {
-      await tx.import.updateMany({
-        where: { id: job.importId, state: "validating" },
-        data: { state: "failed", pauseReason: "job_crash_loop", finishedAt: new Date() },
-      });
-    }
+    await stopImportOfDeadJob(tx, job, "job_crash_loop");
     return true;
   });
   if (failed) {
@@ -144,10 +179,7 @@ async function failCrashLoopingJob(job: Job): Promise<boolean> {
       type: job.type,
       attempts: job.attempts,
     });
-    logInfo(job.type === "apply" ? "import.paused" : "import.failed", {
-      import_id: job.importId,
-      reason: "job_crash_loop",
-    });
+    logImportStopped(job, "job_crash_loop");
   }
   return failed;
 }
