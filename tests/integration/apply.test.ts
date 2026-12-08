@@ -27,7 +27,12 @@ async function newCatalog(): Promise<number> {
 }
 
 /** Upload, map and validate through the real routes and worker; returns a validated import. */
-async function validatedImport(catalogId: number, lines: string[], batchSize = 2): Promise<number> {
+async function validatedImport(
+  catalogId: number,
+  lines: string[],
+  batchSize = 2,
+  mapping: Record<string, string | null> = MAPPING,
+): Promise<number> {
   const { body, contentType } = multipartBody([
     { name: "catalog_id", value: String(catalogId) },
     {
@@ -48,7 +53,7 @@ async function validatedImport(catalogId: number, lines: string[], batchSize = 2
     new Request(`http://localhost/api/imports/${id}/mapping`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ mapping: MAPPING }),
+      body: JSON.stringify({ mapping }),
     }),
     params(id),
   );
@@ -239,6 +244,41 @@ describe("apply", () => {
     expect(audit.map((c) => [c.sku, JSON.parse(c.fieldsJson)])).toEqual([
       ["A-1", { price_cents: [1999, 2100] }],
     ]);
+  });
+
+  it("writes a stock of 0 after an import that left the stock cell empty", async () => {
+    const catalogId = await newCatalog();
+    for (const stock of ["7", "", "0"]) {
+      const id = await validatedImport(catalogId, [`S-1;Shirt;10,00;${stock};shirts`]);
+      await postApply(id);
+      await worker.pollOnce("applier");
+    }
+    const product = await db.prisma.product.findUniqueOrThrow({
+      where: { catalogId_sku: { catalogId, sku: "S-1" } },
+    });
+    expect(product.stock).toBe(0);
+  });
+
+  it("clears a category after an import that did not map the category column", async () => {
+    const catalogId = await newCatalog();
+    const withoutCategory = { ...MAPPING, Group: null };
+    const runs: Array<[string, Record<string, string | null>]> = [
+      ["S-1;Shirt;10,00;5;shirts", MAPPING],
+      ["S-1;Shirt;10,00;5;shirts", withoutCategory],
+      ["S-1;Shirt;10,00;5;", MAPPING],
+    ];
+    let last = 0;
+    for (const [line, mapping] of runs) {
+      last = await validatedImport(catalogId, [line], 2, mapping);
+      await postApply(last);
+      await worker.pollOnce("applier");
+    }
+    const validated = await db.prisma.import.findUniqueOrThrow({ where: { id: last } });
+    expect(validated.updatedCount).toBe(1);
+    const product = await db.prisma.product.findUniqueOrThrow({
+      where: { catalogId_sku: { catalogId, sku: "S-1" } },
+    });
+    expect(product.category).toBeNull();
   });
 
   it("pauses after exhausting retries and resumes from the ledger exactly once", async () => {

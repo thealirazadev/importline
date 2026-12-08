@@ -137,8 +137,9 @@ applies; last occurrence wins in file order).
 
 **Row content hash**: sha256 hex over the UTF-8 serialization of the mapped target fields,
 sorted by field name, as `field=<normalized value or (null)>` joined with byte 0x1F; price as
-cents, stock as integer. The hash covers only mapped fields: identical file + identical mapping
-means identical hashes (the zero-change re-import); a mapping change deliberately re-applies.
+cents, stock as integer (an empty stock cell, which keeps the stored stock, as `(null)`). The
+hash covers only mapped fields: identical file + identical mapping means identical hashes (the
+zero-change re-import); a mapping change deliberately re-applies.
 
 **Upsert semantics** (per row, inside the batch transaction): look up `(catalog_id, sku)`.
 Missing: create with mapped fields, defaults elsewhere, `row_hash`, `last_import_id`. Equal

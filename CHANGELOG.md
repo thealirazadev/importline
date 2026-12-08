@@ -24,6 +24,11 @@
 
 ### Fixed
 
+- A row is no longer skipped as unchanged when it sets a value an earlier import left alone: the
+  row hash now covers only mapped fields, and an empty stock cell hashes apart from `0`. Before,
+  a file setting stock to 0 after one with an empty stock cell, or clearing a category after a
+  file that did not map it, was skipped and left the old value. Products imported before this
+  change may show as "would update" once on their next re-import; apply counts them as skips.
 - An unexpected error inside a validation or apply job no longer leaves the import stuck in
   `validating` or `applying`: the validation fails and the apply pauses, with reason `job_failed`.
 - A non-SQLite `DATABASE_URL` is rejected at startup with a clear message, and the docs no longer

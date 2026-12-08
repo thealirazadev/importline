@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { normalizeText, parsePrice, parseStock, normalizeUrl, TEXT_LIMITS } from "@/lib/normalize";
-import { validateAndNormalizeRow } from "@/lib/validate/row";
+import { type Mapping, validateAndNormalizeRow } from "@/lib/validate/row";
 
 describe("text normalization", () => {
   it("normalizes NFC and trims", () => {
@@ -171,5 +171,25 @@ describe("row validation", () => {
         expect(result2.hash).toBe(hash);
       }
     }
+  });
+
+  it("hashes only mapped fields and an empty stock cell apart from 0", () => {
+    const hashOf = (row: Record<string, string>, map: Mapping) => {
+      const result = validateAndNormalizeRow(
+        row,
+        map,
+        Object.keys(row).length,
+        Object.keys(row).length,
+      );
+      if (!result.ok) throw new Error("expected a valid row");
+      return result.hash;
+    };
+    const base = { SKU: "ABC", Name: "Widget", Price: "10.00", Stock: "0" };
+    expect(hashOf({ ...base, Stock: "" }, mapping)).not.toBe(hashOf(base, mapping));
+
+    const withCategory = { ...base, Group: "" };
+    expect(hashOf(withCategory, { ...mapping, category: "Group" })).not.toBe(
+      hashOf(withCategory, mapping),
+    );
   });
 });

@@ -169,20 +169,30 @@ export function validateAndNormalizeRow(
     image_url: imageUrlResult && imageUrlResult.ok ? imageUrlResult.value || null : null,
   };
 
-  const hash = computeRowHash(normalized);
+  const hash = computeRowHash(normalized, mapping, Boolean(stockRaw));
   return { ok: true, value: normalized, hash };
 }
 
-export function computeRowHash(row: NormalizedRow): string {
-  const fields = {
-    category: row.category,
-    description: row.description,
-    image_url: row.image_url,
+/**
+ * Content hash over the mapped fields only (docs/architecture.md). An unmapped field is left out
+ * and a stock cell left empty hashes as `(null)`, because apply keeps the stored value in both
+ * cases: hashing them as null or 0 would let a later file that really sets that value match the
+ * stored hash and be skipped.
+ */
+export function computeRowHash(
+  row: NormalizedRow,
+  mapping: Mapping,
+  stockProvided: boolean,
+): string {
+  const fields: Record<string, string | number | null> = {
     name: row.name,
     price_cents: row.price_cents,
     sku: row.sku,
-    stock: row.stock,
   };
+  if (mapping.stock) fields.stock = stockProvided ? row.stock : null;
+  if (mapping.category) fields.category = row.category;
+  if (mapping.description) fields.description = row.description;
+  if (mapping.image_url) fields.image_url = row.image_url;
 
   const parts = Object.entries(fields)
     .sort(([a], [b]) => a.localeCompare(b))
