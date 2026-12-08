@@ -174,7 +174,8 @@ Request:
 
 Rules: every key must be a header of this file; values are one of `sku`, `name`, `price`,
 `stock`, `category`, `description`, `image_url` (headers absent from the map are ignored
-columns); each target field mapped at most once; `sku`, `name`, and `price` must be mapped.
+columns); each target field mapped at most once; `sku`, `name`, and `price` must be mapped; a
+header that names more than one column can only be ignored (rows are read by header name).
 `delimiter`/`encoding` are optional overrides re-checked against the allowed sets;
 `save_template` (optional, max 128) upserts a template by name for this header signature.
 An optional field sent as `null` counts as absent; any other non-string value, or a field not

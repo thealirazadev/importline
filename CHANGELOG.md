@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- A header that names more than one column (two `Price` columns, or several blank headers) can
+  no longer be mapped: rows are read by header name, so the values silently came from the last
+  of those columns. The mapping is refused for that header, and templates do not pre-fill it.
 - `image_url` now follows the documented text rules before it is checked: control characters
   (such as a NUL or a newline inside a quoted cell) are stripped instead of being stored, and the
   value must parse as an http or https URL with a host, so `http://exa mple.com/a.png` is

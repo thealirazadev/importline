@@ -27,6 +27,17 @@ export function headerSignature(headers: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
 
+/** Headers that appear more than once in the file. */
+function repeatedHeaders(headers: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const header of headers) {
+    if (seen.has(header)) repeated.add(header);
+    seen.add(header);
+  }
+  return repeated;
+}
+
 /**
  * Validate a `{ header: field }` mapping against this file's headers. Returns the internal
  * `{ field: header }` map, or per-key error details for a 400 `validation_failed`.
@@ -40,11 +51,15 @@ export function validateMapping(
     return { fieldMap: null, errors: { mapping: "mapping must be an object of header: field" } };
   }
   const headerSet = new Set(headers);
+  const repeated = repeatedHeaders(headers);
   const fieldMap: FieldMap = {};
   for (const [header, field] of Object.entries(mapping as Record<string, unknown>)) {
     if (field === null || field === "") continue; // an ignored column
     if (!headerSet.has(header)) {
       errors[header] = `"${header}" is not a header of this file`;
+    } else if (repeated.has(header)) {
+      // Rows are read by header name, so only the last of these columns would ever be used.
+      errors[header] = `"${header}" names more than one column; rename the columns to map one`;
     } else if (typeof field !== "string" || !FIELD_SET.has(field)) {
       errors[header] = `unknown field "${String(field)}"`;
     } else if (fieldMap[field as ProductField] !== undefined) {
@@ -91,10 +106,11 @@ export function templateMappingFor(
   }
   if (stored === null || typeof stored !== "object" || Array.isArray(stored)) return null;
 
+  const repeated = repeatedHeaders(headers);
   const fileHeaders = new Map<string, string>();
   for (const header of headers) {
     const key = normalizeHeader(header);
-    if (!fileHeaders.has(key)) fileHeaders.set(key, header);
+    if (!fileHeaders.has(key) && !repeated.has(header)) fileHeaders.set(key, header);
   }
 
   const headerMap: HeaderMap = {};

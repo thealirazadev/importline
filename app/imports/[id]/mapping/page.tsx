@@ -147,7 +147,7 @@ export default function MappingPage({ params }: { params: Promise<{ id: string }
 
       <div className="space-y-4 mb-6">
         {headers.map((header, column) => (
-          <div key={header} className="border rounded p-3">
+          <div key={column} className="border rounded p-3">
             <label className="block font-semibold text-sm mb-2">{header}</label>
             <select
               value={mapping[header] || ""}

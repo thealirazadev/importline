@@ -53,3 +53,28 @@ describe("templateMappingFor", () => {
     expect(templateMappingFor(headers, stored)).toEqual({ Title: "name" });
   });
 });
+
+describe("duplicate headers", () => {
+  const duplicated = ["SKU", "Name", "Price", "Price"];
+
+  it("refuses to map a header that names more than one column", () => {
+    const result = validateMapping(duplicated, { SKU: "sku", Name: "name", Price: "price" });
+    expect(result.fieldMap).toBeNull();
+    expect(result.errors?.Price).toMatch(/more than one column/);
+  });
+
+  it("still allows ignoring a duplicated header", () => {
+    const result = validateMapping(["SKU", "Name", "Cost", "", ""], {
+      SKU: "sku",
+      Name: "name",
+      Cost: "price",
+      "": null,
+    });
+    expect(result.errors).toBeNull();
+  });
+
+  it("does not pre-fill a duplicated header from a template", () => {
+    const stored = JSON.stringify({ sku: "SKU", name: "Name", price: "Price" });
+    expect(templateMappingFor(duplicated, stored)).toEqual({ SKU: "sku", Name: "name" });
+  });
+});
