@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- Upload memory is bounded for malformed requests too: a body with no opening boundary is
+  refused after 8 KB, more than 16 form fields are refused, and nothing after the closing
+  boundary is read. Before, each of these was held in memory in full.
 - A row is no longer skipped as unchanged when it sets a value an earlier import left alone: the
   row hash now covers only mapped fields, and an empty stock cell hashes apart from `0`. Before,
   a file setting stock to 0 after one with an empty stock cell, or clearing a category after a

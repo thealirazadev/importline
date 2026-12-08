@@ -12,6 +12,10 @@ import { SAMPLE_BYTES } from "./csv/detect";
 
 const FIELD_MAX_BYTES = 4096;
 const HEADER_MAX_BYTES = 8192;
+/** Bytes allowed before the opening boundary (browsers send none). */
+const PREAMBLE_MAX_BYTES = 8192;
+/** The upload form has two text fields; anything far beyond that is not a real upload. */
+const FIELDS_MAX = 16;
 
 export class UploadTooLargeError extends Error {}
 export class MalformedUploadError extends Error {}
@@ -138,6 +142,9 @@ export async function receiveUpload(
         progressed = false;
         if (state === "boundary") {
           const at = buffer.indexOf(opening);
+          if (at === -1 && buffer.length > PREAMBLE_MAX_BYTES) {
+            throw new MalformedUploadError("no opening boundary");
+          }
           if (at !== -1 && buffer.length >= at + opening.length + 2) {
             const next = buffer.subarray(at + opening.length, at + opening.length + 2).toString();
             buffer = buffer.subarray(at + opening.length + 2);
@@ -170,6 +177,9 @@ export async function receiveUpload(
                 filename: info.filename,
               };
             } else {
+              if (Object.keys(fields).length >= FIELDS_MAX) {
+                throw new MalformedUploadError("too many form fields");
+              }
               current = "field";
               fieldName = info.name;
             }
@@ -200,6 +210,8 @@ export async function receiveUpload(
           }
         }
       }
+      // The closing boundary was seen: an epilogue is ignored, so it is neither read nor kept.
+      if (state === "done") break;
     }
   } catch (error) {
     await discardFile();

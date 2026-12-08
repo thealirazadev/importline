@@ -29,6 +29,8 @@ Unit (`tests/unit`):
 - `lib/csv/cell.ts`: formula neutralization when a cell also needs quoting, and plain quoting.
 - `lib/env.ts`: defaults, trimming, a non-SQLite `DATABASE_URL` rejected at startup, and every
   problem listed in one error.
+- `lib/upload.ts`: memory stays bounded for a body with no opening boundary, for many form
+  fields, and for an epilogue after the closing boundary.
 
 Integration (`tests/integration`):
 
