@@ -93,6 +93,22 @@ describe("url normalization", () => {
     if (!result.ok) expect(result.error).toBe("invalid");
   });
 
+  it("rejects values that are not parseable absolute URLs", () => {
+    for (const value of [
+      "https:// ",
+      "http://exa mple.com/a.png",
+      "https://\u0007",
+      "https://:80/",
+    ]) {
+      expect(normalizeUrl(value).ok, value).toBe(false);
+    }
+  });
+
+  it("strips control characters like the other text fields", () => {
+    const result = normalizeUrl("https://example.com/a\u0000b.png\n");
+    expect(result).toEqual({ ok: true, value: "https://example.com/ab.png" });
+  });
+
   it("returns empty for blank input", () => {
     const result = normalizeUrl("");
     expect(result.ok).toBe(true);

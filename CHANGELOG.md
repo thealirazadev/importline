@@ -24,6 +24,10 @@
 
 ### Fixed
 
+- `image_url` now follows the documented text rules before it is checked: control characters
+  (such as a NUL or a newline inside a quoted cell) are stripped instead of being stored, and the
+  value must parse as an http or https URL with a host, so `http://exa mple.com/a.png` is
+  reported as `url_invalid` instead of being imported.
 - Upload memory is bounded for malformed requests too: a body with no opening boundary is
   refused after 8 KB, more than 16 form fields are refused, and nothing after the closing
   boundary is read. Before, each of these was held in memory in full.
