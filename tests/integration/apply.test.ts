@@ -246,6 +246,37 @@ describe("apply", () => {
     ]);
   });
 
+  it("counts in the dry run what apply then does when only the stock cell was emptied", async () => {
+    const catalogId = await newCatalog();
+    const first = await validatedImport(catalogId, FIRST);
+    await postApply(first);
+    await worker.pollOnce("applier");
+
+    const second = await validatedImport(catalogId, [
+      "A-1;Linen shirt;21,00;12;shirts", // price change: update
+      "A-2;Wool scarf;5,00;;scarves", // empty stock keeps the stored stock: skip
+      "A-9;Hat;9,00;1;hats", // new: create
+    ]);
+    const validated = await db.prisma.import.findUniqueOrThrow({ where: { id: second } });
+    expect([validated.wouldCreate, validated.wouldUpdate, validated.wouldSkip]).toEqual([1, 1, 1]);
+
+    await postApply(second);
+    await worker.pollOnce("applier");
+    const applied = await db.prisma.import.findUniqueOrThrow({ where: { id: second } });
+    expect([applied.createdCount, applied.updatedCount, applied.skippedCount]).toEqual([1, 1, 1]);
+  });
+
+  it("still counts an update in the dry run when a field other than stock changed", async () => {
+    const catalogId = await newCatalog();
+    const first = await validatedImport(catalogId, ["S-1;Shirt;10,00;4;shirts"]);
+    await postApply(first);
+    await worker.pollOnce("applier");
+
+    const second = await validatedImport(catalogId, ["S-1;Shirt;10,00;;tops"]);
+    const validated = await db.prisma.import.findUniqueOrThrow({ where: { id: second } });
+    expect([validated.wouldCreate, validated.wouldUpdate, validated.wouldSkip]).toEqual([0, 1, 0]);
+  });
+
   it("writes a stock of 0 after an import that left the stock cell empty", async () => {
     const catalogId = await newCatalog();
     for (const stock of ["7", "", "0"]) {

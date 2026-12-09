@@ -167,8 +167,10 @@ The 500k-row ceiling must never translate into 500k rows in memory:
 - Validation writes row errors in chunks of 500 (`createMany`) and queries existing SKUs per
   1000-row chunk in sub-batches of 500 parameters (SQLite's default variable cap is 999).
 - The one deliberate exception: duplicate-SKU detection and dry-run simulation keep an
-  in-memory map of file SKU -> hash, bounded by the row cap at roughly 80 MB worst case,
-  within the worker's 512 MB budget; measured in tests.
+  in-memory map of file SKU -> row hash, stock-cell flag and update digest, bounded by the row
+  cap. The hash alone measured roughly 80 MB worst case; the second 64-character digest is
+  estimated to add about 50 MB at the cap (not measured), still within the worker's 512 MB
+  budget.
 
 ## Failure modes
 

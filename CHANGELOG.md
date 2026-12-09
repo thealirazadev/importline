@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- The dry run counted a row that only left the stock cell empty as would-update, while apply
+  keeps the stored stock and counts it as a skip. The dry run now compares the fields an update
+  would write, as apply does, so its counts match what apply then does.
 - A header that names more than one column (two `Price` columns, or several blank headers) can
   no longer be mapped: rows are read by header name, so the values silently came from the last
   of those columns. The mapping is refused for that header, and templates do not pre-fill it.

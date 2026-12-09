@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { env } from "../env";
@@ -70,7 +71,7 @@ export function retryDelayMs(attempt: number): number {
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-type ProductSnapshot = {
+export type ProductSnapshot = {
   name: string;
   price_cents: number;
   stock: number;
@@ -80,9 +81,11 @@ type ProductSnapshot = {
   rowHash: string;
 };
 
-type AuditValue = string | number | null;
+export type AuditValue = string | number | null;
 
-function snapshotOf(product: {
+type WrittenField = keyof Omit<ProductSnapshot, "rowHash">;
+
+export function snapshotOf(product: {
   name: string;
   priceCents: number;
   stock: number;
@@ -102,23 +105,60 @@ function snapshotOf(product: {
   };
 }
 
-/** The product fields a row writes: required fields always, optional ones only when mapped. */
-function writtenFields(
+/**
+ * The product fields a row writes: required fields always, optional ones only when mapped, and
+ * stock on update only when its cell was filled (an empty cell keeps the stored stock).
+ */
+export function writtenKeys(
+  mapping: Mapping,
+  stockProvided: boolean,
+  forCreate: boolean,
+): WrittenField[] {
+  const keys: WrittenField[] = ["name", "price_cents"];
+  if (forCreate || (mapping.stock !== undefined && stockProvided)) keys.push("stock");
+  if (mapping.category !== undefined) keys.push("category");
+  if (mapping.description !== undefined) keys.push("description");
+  if (mapping.image_url !== undefined) keys.push("image_url");
+  return keys;
+}
+
+/** The values a row writes, for the keys `writtenKeys` picks. */
+export function writtenFields(
   row: PlannedRow,
   mapping: Mapping,
   forCreate: boolean,
-): Partial<Record<keyof Omit<ProductSnapshot, "rowHash">, AuditValue>> {
-  const fields: Partial<Record<keyof Omit<ProductSnapshot, "rowHash">, AuditValue>> = {
-    name: row.value.name,
-    price_cents: row.value.price_cents,
-  };
-  if (forCreate || (mapping.stock !== undefined && row.stockProvided)) {
-    fields.stock = row.value.stock;
+): Partial<Record<WrittenField, AuditValue>> {
+  const fields: Partial<Record<WrittenField, AuditValue>> = {};
+  for (const key of writtenKeys(mapping, row.stockProvided, forCreate)) {
+    fields[key] = row.value[key];
   }
-  if (mapping.category !== undefined) fields.category = row.value.category;
-  if (mapping.description !== undefined) fields.description = row.value.description;
-  if (mapping.image_url !== undefined) fields.image_url = row.value.image_url;
   return fields;
+}
+
+/**
+ * The written fields whose value differs from the stored product, as [old, new]. Empty means
+ * the update would change nothing a reader sees, which apply (and the dry run) count as a skip.
+ */
+export function changedFields(
+  before: ProductSnapshot,
+  fields: Partial<Record<WrittenField, AuditValue>>,
+): Record<string, [AuditValue, AuditValue]> {
+  const diff: Record<string, [AuditValue, AuditValue]> = {};
+  for (const [field, next] of Object.entries(fields)) {
+    const previous = before[field as WrittenField];
+    if (previous !== next) diff[field] = [previous, next as AuditValue];
+  }
+  return diff;
+}
+
+/**
+ * A digest of field values, so the dry run can hold one string per SKU instead of the row and
+ * still tell whether `changedFields` would be empty: equal digests over the same keys mean
+ * equal values. Types are kept apart (5 and "5" differ), as `!==` keeps them apart.
+ */
+export function fieldsDigest(fields: Partial<Record<WrittenField, AuditValue>>): string {
+  const entries = Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
 
 function toProductData(fields: Partial<Record<string, AuditValue>>) {
@@ -218,11 +258,7 @@ export async function applyBatch(input: {
         }
 
         const fields = writtenFields(row, mapping, false);
-        const diff: Record<string, [AuditValue, AuditValue]> = {};
-        for (const [field, next] of Object.entries(fields)) {
-          const previous = before[field as keyof ProductSnapshot] as AuditValue;
-          if (previous !== next) diff[field] = [previous, next as AuditValue];
-        }
+        const diff = changedFields(before, fields);
         if (Object.keys(diff).length === 0) {
           // The hash moved but no written field did (for example an empty stock cell that
           // keeps the stored stock). Record the new hash so the next identical file skips, but

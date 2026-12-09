@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { logInfo, logError } from "@/lib/logger";
 import { readRecords, csvOptionsFor, isBlankRecord } from "@/lib/csv/stream";
 import { verifyStoredFile } from "@/lib/import/file";
+import { fieldsDigest, snapshotOf, writtenFields, writtenKeys } from "@/lib/import/apply";
 import { validateAndNormalizeRow, type Mapping } from "./row";
 
 export const ROW_LIMIT = 500_000;
@@ -73,7 +74,13 @@ export async function runValidationJob(
       severity: string;
       message: string;
     }> = [];
-    const skuMap = new Map<string, { hash: string; rowNumber: number }>();
+    // Per SKU, what the dry run needs to reach apply's verdict without keeping the row: its
+    // hash, whether its stock cell was filled (which decides the written fields) and a digest
+    // of the values an update would write.
+    const skuMap = new Map<
+      string,
+      { hash: string; rowNumber: number; stockProvided: boolean; updateDigest: string }
+    >();
 
     const records = readRecords(importRow.storedPath, csvOptionsFor(importRow));
 
@@ -165,7 +172,21 @@ export async function runValidationJob(
             message: `SKU "${normalized.sku}" also appears at row ${prior.rowNumber}; the last occurrence wins.`,
           });
         }
-        skuMap.set(normalized.sku, { hash: validation.hash, rowNumber: record.rowNumber });
+        // Same rule as apply's plan: an empty stock cell keeps the stored stock.
+        const stockCell = mapping.stock === undefined ? "" : (rawRow[mapping.stock] ?? "");
+        const stockProvided = stockCell.trim() !== "";
+        const planned = {
+          rowNumber: record.rowNumber,
+          value: normalized,
+          hash: validation.hash,
+          stockProvided,
+        };
+        skuMap.set(normalized.sku, {
+          hash: validation.hash,
+          rowNumber: record.rowNumber,
+          stockProvided,
+          updateDigest: fieldsDigest(writtenFields(planned, mapping, false)),
+        });
       }
       if (rowHasWarning) warningRows++;
 
@@ -198,19 +219,36 @@ export async function runValidationJob(
           catalogId: importRow.catalogId,
           sku: { in: chunk },
         },
-        select: { sku: true, rowHash: true },
+        select: {
+          sku: true,
+          name: true,
+          priceCents: true,
+          stock: true,
+          category: true,
+          description: true,
+          imageUrl: true,
+          rowHash: true,
+        },
       });
 
-      const existingMap = new Map(existing.map((p) => [p.sku, p.rowHash]));
+      const existingMap = new Map(existing.map((p) => [p.sku, snapshotOf(p)]));
       for (const sku of chunk) {
         const rowData = skuMap.get(sku);
         if (!rowData) continue; // Should never happen, but safe guard
-        if (!existingMap.has(sku)) {
+        const before = existingMap.get(sku);
+        if (before === undefined) {
           wouldCreate++;
-        } else if (existingMap.get(sku) === rowData.hash) {
+        } else if (before.rowHash === rowData.hash) {
           wouldSkip++;
         } else {
-          wouldUpdate++;
+          // Apply's comparison: a moved hash with no written field changed (an emptied
+          // stock cell, for example) is a skip, not an update.
+          const stored: Record<string, string | number | null> = {};
+          for (const key of writtenKeys(mapping, rowData.stockProvided, false)) {
+            stored[key] = before[key];
+          }
+          if (fieldsDigest(stored) === rowData.updateDigest) wouldSkip++;
+          else wouldUpdate++;
         }
       }
     }

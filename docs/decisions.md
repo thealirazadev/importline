@@ -115,6 +115,13 @@ catalog in chunks of 1000, and each one counts as would-create (unknown SKU), wo
 as the stored product) or would-update, so the operator sees what an apply would change before
 anything is written.
 
+A different hash is not enough to call it an update. Apply skips a row whose hash moved but whose
+written fields all equal the stored product, for example a row that only left the stock cell
+empty (the stored stock is kept). The dry run reaches the same verdict with the same rule: it keeps,
+per SKU, whether the stock cell was filled and a digest of the values an update would write
+(`writtenFields` and `fieldsDigest` in `lib/import/apply.ts`), and compares that digest with one
+over the stored product's values for the same fields.
+
 A SKU that appears twice in one file is reported as a `duplicate_sku` warning naming the earlier
 row, and the last occurrence wins. The SKU map is the one structure that grows with the number of
 distinct SKUs; everything else is bounded by a chunk.
