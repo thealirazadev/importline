@@ -1,8 +1,8 @@
 # Architecture - importline
 
 This document describes the full engine. Upload, detection, mapping, validation, the dry run, the
-report, the job queue and the apply path (batches, ledger, catalog lock, resume, cancel, audit)
-are implemented; the janitor's crash-loop cap is designed here but not implemented yet. See
+report, the job queue with its janitor (stale-job reclaim and the crash-loop cap) and the apply
+path (batches, ledger, catalog lock, resume, cancel, audit) are all implemented. See
 docs/decisions.md for the reasoning behind what is built.
 
 ## App flow
@@ -216,7 +216,7 @@ The 500k-row ceiling must never translate into 500k rows in memory:
   reconstructible; a worker restart loses nothing durable.
 - **Browser** - no client state beyond the current page; progress comes from polling.
 
-## Proposed folder / file tree
+## Folder / file tree
 
 ```
 importline/
@@ -231,19 +231,22 @@ importline/
       imports/[id]/{status,preview,mapping,apply,cancel,resume,changes,errors,errors/csv}/
       catalogs/  templates/  templates/[id]/  products/
   worker/
-    index.ts                              poll loop, claim, heartbeat, janitor
-    validate.ts  apply.ts                 the two job bodies
+    index.ts                              poll loop, claim, heartbeat, janitor, job dispatch
   lib/
     db.ts  env.ts  logger.ts  errors.ts   Prisma singleton, validated env, JSON log, envelope
-    csv/detect.ts  csv/stream.ts          detection; decode + papaparse with backpressure
+    request.ts  upload.ts                 query/body parsing; streaming multipart reader
+    csv/detect.ts  stream.ts  cell.ts     detection; decode + papaparse; report cell quoting
     normalize/text.ts  number.ts  url.ts  the rules in this document, table-tested
-    import/mapping.ts  validateRow.ts     mapping validation + header signature; row rules
-    import/hash.ts  batches.ts            row content hash; batch planning and resume math
+    validate/row.ts  job.ts               row rules + content hash; the validation job body
+    import/mapping.ts  templates.ts       mapping validation + header signature; templates
+    import/apply.ts                       batch planning, ledgered batches; the apply job body
     import/lock.ts  queue.ts              catalog lock ops; enqueue/claim/heartbeat/janitor
-    import/status.ts                      the state machine; the only transition authority
-  components/                             upload form, mapping table, progress bar, badges,
-                                          report table, audit table, ui/*
+    import/status.ts  actions.ts          the state machine; operator apply/resume/cancel
+    import/file.ts  serialize.ts          stored-file hash check; API payload shapes
+    products/list.ts                      catalog browse and literal substring search
+  components/                             upload form, state badge, template delete button
   prisma/schema.prisma  prisma/migrations/  committed migrations, never edited after apply
+  prisma/seed.ts  scripts/prisma.ts       default catalog; Prisma CLI with the validated URL
   tests/unit/  integration/              see docs/testing.md
   docs/  .env.example  package.json  tsconfig.json  next.config.ts  tailwind.config.ts
   vitest.config.ts  eslint.config.mjs  .prettierrc
