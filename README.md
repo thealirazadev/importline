@@ -39,9 +39,9 @@ Implemented:
   write the same catalog at once.
 - A per-import audit of created and changed products, browsable on the import page and through
   `GET /api/imports/{id}/changes`.
-
-Designed but not implemented yet (see `docs/architecture.md`): the janitor's crash-loop cap, which
-pauses an import whose job keeps getting reclaimed.
+- A janitor that requeues a job whose worker stopped heartbeating, and after five reclaims fails
+  the job and pauses its import with `job_crash_loop` instead of handing it to the next worker.
+- A products page and `GET /api/products` with literal substring search, and a templates page.
 
 Out of scope by design: Excel parsing, image downloading, exports, and multi-user permissions.
 
@@ -77,5 +77,5 @@ npm run worker    # in a second terminal: runs validation and apply jobs
 ## Status
 
 Upload, detection, mapping, validation, the dry run, the report and the apply engine (batches,
-ledger, resume, cancel, catalog lock, audit) work end to end. importline has no authentication and
-is meant for localhost or a trusted network.
+ledger, resume, cancel, catalog lock, crash-loop cap, audit) work end to end. importline has no
+authentication and is meant for localhost or a trusted network.
