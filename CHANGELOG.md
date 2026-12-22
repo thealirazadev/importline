@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- The mapping screen's column selects and the template name field had visible labels that were
+  not tied to their controls, so a screen reader announced every select without its column name.
+  Each label now points at its control.
 - A price such as `0.125` was read as a thousands group and imported as 125.00. A first group
   of `0` is never a thousands group, so it is now read as a decimal and the row is reported with
   `price_precision`.

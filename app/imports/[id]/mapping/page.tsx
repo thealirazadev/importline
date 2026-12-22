@@ -135,8 +135,11 @@ export default function MappingPage({ params }: { params: Promise<{ id: string }
       )}
 
       <div className="mb-6">
-        <label className="block font-semibold mb-2">Save as Template (optional)</label>
+        <label htmlFor="template-name" className="block font-semibold mb-2">
+          Save as Template (optional)
+        </label>
         <input
+          id="template-name"
           type="text"
           value={templateName}
           onChange={(e) => setTemplateName(e.target.value)}
@@ -148,8 +151,11 @@ export default function MappingPage({ params }: { params: Promise<{ id: string }
       <div className="space-y-4 mb-6">
         {headers.map((header, column) => (
           <div key={column} className="border rounded p-3">
-            <label className="block font-semibold text-sm mb-2">{header}</label>
+            <label htmlFor={`map-column-${column}`} className="block font-semibold text-sm mb-2">
+              {header}
+            </label>
             <select
+              id={`map-column-${column}`}
               value={mapping[header] || ""}
               onChange={(e) =>
                 setMapping({
