@@ -124,8 +124,10 @@ Only digits, `.` and `,` may then remain, else `price_invalid`/`stock_invalid`. 
   other are thousands separators and removed; a repeated decimal separator is invalid.
 - One separator, multiple occurrences: thousands; digit groups between occurrences must be
   exactly 3, else invalid.
-- One separator, once, exactly 3 digits after it: thousands (`1,234` is 1234). Lossless in
-  practice: the rival "three decimals" reading is rejected by `price_precision` anyway.
+- One separator, once, exactly 3 digits after it and a first group that does not start with 0:
+  thousands (`1,234` is 1234). Lossless in practice: the rival "three decimals" reading is
+  rejected by `price_precision` anyway. `0.125` is not a digit group, so it is a decimal (and a
+  price with it fails `price_precision`); a repeated separator after a leading `0` is invalid.
 - One separator, once, otherwise: decimal.
 
 Price: max 2 decimals (`price_precision`), non-negative (`price_negative`), stored as integer

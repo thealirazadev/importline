@@ -61,11 +61,13 @@ function parseDecimal(raw: string): Decimal | null {
     const groups = parts.slice(1);
     if (groups.length > 1) {
       // Repeated single separator: thousands, so every group but the first is exactly 3 digits.
-      if (parts[0].length === 0 || parts[0].length > 3) return null;
+      if (parts[0].length === 0 || parts[0].length > 3 || parts[0].startsWith("0")) return null;
       if (groups.some((group) => group.length !== 3)) return null;
       integer = parts.join("");
-    } else if (parts[0].length > 0 && groups[0].length === 3) {
-      integer = parts.join(""); // "1,234" is one thousand two hundred thirty four
+    } else if (parts[0].length > 0 && !parts[0].startsWith("0") && groups[0].length === 3) {
+      // "1,234" is one thousand two hundred thirty four. "0.125" is not a digit group (nobody
+      // writes 125 as "0,125"), so it is read as a decimal and fails the precision rule.
+      integer = parts.join("");
     } else {
       integer = parts[0];
       fraction = groups[0];

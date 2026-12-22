@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- A price such as `0.125` was read as a thousands group and imported as 125.00. A first group
+  of `0` is never a thousands group, so it is now read as a decimal and the row is reported with
+  `price_precision`.
 - A validation run whose job was reclaimed by the janitor (its heartbeat went stale) kept going
   alongside the worker that picked the job up again, so both wrote the row report and it could
   list a row twice. Validation now checks that it still holds its job, as apply does, and stops

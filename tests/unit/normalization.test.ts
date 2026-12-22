@@ -42,6 +42,13 @@ describe("price normalization", () => {
     if (result.ok) expect(result.value).toBe(1099900); // 10,999 in cents
   });
 
+  it("reads a leading zero before three digits as a decimal, not a thousands group", () => {
+    expect(parsePrice("0.125")).toEqual({ ok: false, error: "precision" });
+    expect(parsePrice("0,125")).toEqual({ ok: false, error: "precision" });
+    expect(parsePrice("0.125.000")).toEqual({ ok: false, error: "invalid" });
+    expect(parseStock("0.000")).toEqual({ ok: true, value: 0 });
+  });
+
   it("strips currency markers", () => {
     const result = parsePrice("$19.99");
     expect(result.ok).toBe(true);
