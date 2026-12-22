@@ -70,6 +70,8 @@ and must survive web-process deploys (see docs/decisions.md).
 - **Janitor** (in the poll loop): a `running` job with heartbeat older than 60 s is reclaimed to
   `queued`, `attempts + 1`; after 5 reclaims the job is `failed` and its import paused with
   `pause_reason = 'job_crash_loop'`. Orphan temp uploads older than 24 h are deleted.
+  A worker whose job was reclaimed stops at its next check: apply between batches, validation
+  every 500 rows and before each write of its report and result, so the two never interleave.
 - **Job outcomes**: jobs are transport; imports are truth. A job ends `done` even when its work
   concluded by pausing or cancelling; `failed` always leaves the import `paused` or `failed`
   with a reason. One worker is the default; multiple are safe (atomic claim + catalog lock).

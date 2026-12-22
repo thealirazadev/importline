@@ -125,6 +125,21 @@ describe("validation job", () => {
     expect([row.state, row.totalRows]).toEqual(["cancelled", null]);
   });
 
+  it("stops without writing once another worker holds its job", async () => {
+    const id = await upload(csv(1200));
+    await map(id);
+    const queued = await db.prisma.job.findFirstOrThrow({
+      where: { importId: id, type: "validate" },
+    });
+    await db.prisma.job.update({
+      where: { id: queued.id },
+      data: { state: "running", lockedBy: "worker-b", heartbeatAt: new Date() },
+    });
+    await job.runValidationJob(id, { jobId: queued.id, workerId: "worker-a" });
+    const row = await load(id);
+    expect([row.state, row.processedRows, row.totalRows]).toEqual(["validating", 0, null]);
+  });
+
   it("cancels at a chunk boundary when a cancel was requested", async () => {
     const id = await upload(csv(1200));
     await map(id);

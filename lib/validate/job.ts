@@ -27,9 +27,28 @@ async function settle(
   return updated.count === 1;
 }
 
+export type ValidationOptions = {
+  rowLimit?: number;
+  /** With `workerId`: the run stops as soon as this job is no longer held by that worker. */
+  jobId?: number;
+  workerId?: string;
+};
+
+/**
+ * False once the job was re-claimed (its heartbeat went stale) and another worker holds it. That
+ * worker validates the file afresh, so this run stops without writing anything more.
+ */
+async function holdsJob(options: ValidationOptions): Promise<boolean> {
+  if (options.jobId === undefined || options.workerId === undefined) return true;
+  const held = await prisma.job.count({
+    where: { id: options.jobId, state: "running", lockedBy: options.workerId },
+  });
+  return held === 1;
+}
+
 export async function runValidationJob(
   importId: number,
-  options: { rowLimit?: number } = {},
+  options: ValidationOptions = {},
 ): Promise<void> {
   const rowLimit = options.rowLimit ?? ROW_LIMIT;
   const importRow = await prisma.import.findUnique({ where: { id: importId } });
@@ -100,6 +119,7 @@ export async function runValidationJob(
       // At chunk boundaries: publish progress and honor cancel (one write and one read per
       // BATCH_SIZE rows, not per row).
       if (rowNumber % BATCH_SIZE === 0) {
+        if (!(await holdsJob(options))) return;
         await prisma.import.update({
           where: { id: importId },
           data: { processedRows: rowNumber },
@@ -192,6 +212,7 @@ export async function runValidationJob(
 
       // Write errors in batches
       if (errors.length >= BATCH_SIZE) {
+        if (!(await holdsJob(options))) return;
         await prisma.importRowError.createMany({
           data: errors.map((e) => ({ ...e, importId })),
         });
@@ -200,6 +221,7 @@ export async function runValidationJob(
     }
 
     // Write remaining errors
+    if (!(await holdsJob(options))) return;
     if (errors.length > 0) {
       await prisma.importRowError.createMany({
         data: errors.map((e) => ({ ...e, importId })),
@@ -254,6 +276,7 @@ export async function runValidationJob(
     }
 
     // Transition to validated, unless the import was cancelled or moved meanwhile.
+    if (!(await holdsJob(options))) return;
     const settled = await settle(importId, {
       state: "validated",
       totalRows: rowNumber,

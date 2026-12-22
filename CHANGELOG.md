@@ -24,6 +24,10 @@
 
 ### Fixed
 
+- A validation run whose job was reclaimed by the janitor (its heartbeat went stale) kept going
+  alongside the worker that picked the job up again, so both wrote the row report and it could
+  list a row twice. Validation now checks that it still holds its job, as apply does, and stops
+  without writing once it does not.
 - The API has no authentication, so a page from another site open in the operator's browser could
   post to it: upload a file or apply an import. Writes whose `Sec-Fetch-Site` header says another
   site started them are now refused with 403 `cross_site_request`.

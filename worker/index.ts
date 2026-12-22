@@ -36,7 +36,7 @@ function sleep(ms: number): Promise<void> {
  */
 async function runJobBody(job: Job, workerId: string): Promise<string | undefined> {
   if (job.type === "validate") {
-    await runValidationJob(job.importId);
+    await runValidationJob(job.importId, { jobId: job.id, workerId });
     return undefined;
   }
   if (job.type === "apply") {
