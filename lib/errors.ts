@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 
 export const API_ERROR_STATUS = {
   validation_failed: 400,
+  cross_site_request: 403,
   not_found: 404,
   state_conflict: 409,
   catalog_locked: 409,

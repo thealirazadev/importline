@@ -25,6 +25,7 @@ Pagination params: `page` (default 1), `per_page` (default 50, max 200).
 | HTTP | `error.code` | When |
 |---|---|---|
 | 400 | `validation_failed` | Request body/params invalid; `details` holds field errors. |
+| 403 | `cross_site_request` | A browser sent a write (any method but GET/HEAD/OPTIONS) from another site (`Sec-Fetch-Site: cross-site` or `same-site`). |
 | 404 | `not_found` | Unknown import, catalog, template, or product. |
 | 409 | `state_conflict` | Action not allowed in the current state, or a lost conditional-transition race. |
 | 409 | `catalog_locked` | Another import currently holds this catalog's lock. |

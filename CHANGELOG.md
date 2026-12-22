@@ -24,6 +24,9 @@
 
 ### Fixed
 
+- The API has no authentication, so a page from another site open in the operator's browser could
+  post to it: upload a file or apply an import. Writes whose `Sec-Fetch-Site` header says another
+  site started them are now refused with 403 `cross_site_request`.
 - The dry run counted a row that only left the stock cell empty as would-update, while apply
   keeps the stored stock and counts it as a skip. The dry run now compares the fields an update
   would write, as apply does, so its counts match what apply then does.

@@ -230,6 +230,7 @@ importline/
       imports/  imports/[id]/             list+upload; detail
       imports/[id]/{status,preview,mapping,apply,cancel,resume,changes,errors,errors/csv}/
       catalogs/  templates/  templates/[id]/  products/
+  middleware.ts                           refuses API writes that another site started
   worker/
     index.ts                              poll loop, claim, heartbeat, janitor, job dispatch
   lib/

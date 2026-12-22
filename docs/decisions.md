@@ -222,3 +222,6 @@ validation starts.
 importline is a single-operator tool meant for localhost or a trusted network, and it ships without
 authentication. Adding it would touch every route, page and test for no user of that deployment
 shape. Exposing it beyond a trusted network requires an authenticating reverse proxy in front of it.
+Without authentication, a page from another site open in the operator's browser could still post
+to the API (upload a file, apply an import), so `middleware.ts` refuses any write whose
+`Sec-Fetch-Site` header says another site started it.
