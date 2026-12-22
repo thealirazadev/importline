@@ -135,6 +135,21 @@ describe("POST /api/catalogs request body", () => {
   });
 });
 
+describe("POST /api/catalogs name clash", () => {
+  it("answers 400, not 500, to the second of two simultaneous creates of one name", async () => {
+    const create = () =>
+      catalogsRoute.POST(
+        new Request("http://localhost/api/catalogs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "outlet" }),
+        }),
+      );
+    const statuses = (await Promise.all([create(), create()])).map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 400]);
+  });
+});
+
 describe("GET /api/imports/{id}/errors pagination", () => {
   let id = 0;
 

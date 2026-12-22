@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { ApiError, dataResponse, errorResponse, serverErrorResponse } from "@/lib/errors";
+import { isUniqueViolation } from "@/lib/import/lock";
 import { logError } from "@/lib/logger";
 import { readJsonObject } from "@/lib/request";
 
@@ -51,14 +52,16 @@ export async function POST(request: Request) {
   try {
     const name = parseName(await readJsonObject(request, ["name"]));
 
-    const existing = await prisma.catalog.findUnique({ where: { name } });
-    if (existing) {
-      throw new ApiError("validation_failed", "A catalog with that name already exists.", {
+    const taken = () =>
+      new ApiError("validation_failed", "A catalog with that name already exists.", {
         name: "This name is taken.",
       });
-    }
+    if (await prisma.catalog.findUnique({ where: { name } })) throw taken();
 
-    const catalog = await prisma.catalog.create({ data: { name } });
+    // Two creates of the same name can both pass the check above; the unique key decides.
+    const catalog = await prisma.catalog.create({ data: { name } }).catch((error: unknown) => {
+      throw isUniqueViolation(error) ? taken() : error;
+    });
     return dataResponse({ id: catalog.id, name: catalog.name, product_count: 0 }, { status: 201 });
   } catch (error) {
     if (error instanceof ApiError) return errorResponse(error);

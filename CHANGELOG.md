@@ -24,6 +24,8 @@
 
 ### Fixed
 
+- Two simultaneous creates of one catalog name could both pass the name check, and the second
+  answered 500 from the unique key. It now answers 400 `validation_failed`, as a taken name does.
 - The mapping screen's column selects and the template name field had visible labels that were
   not tied to their controls, so a screen reader announced every select without its column name.
   Each label now points at its control.
